@@ -1,0 +1,201 @@
+import * as THREE from 'three';
+import { createAsciiPostPass } from './shaders/asciiShader.js';
+import { buildCathedralWorld } from './world/cathedralScene.js';
+import { createRoninController } from './entities/ronin.js';
+
+const viewport = document.getElementById('viewport');
+const canvas = document.getElementById('webgl-canvas');
+const toastEl = document.getElementById('toast');
+
+let toastTimer = null;
+function showToast(text) {
+  toastEl.textContent = text;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 3200);
+}
+
+// 1. WebGL Renderer & Offscreen Buffer (RenderTarget)
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 140);
+
+const renderTarget = new THREE.WebGLRenderTarget(800, 600, {
+  minFilter: THREE.LinearFilter,
+  magFilter: THREE.LinearFilter,
+  format: THREE.RGBAFormat,
+});
+
+// 2. Модулі проєкту: GLSL-шейдер + 3D-світ + Герой
+const { postScene, postCam, uniforms: postUniforms } = createAsciiPostPass(renderTarget);
+const { rimLight, updateWorld } = buildCathedralWorld(scene);
+const ronin = createRoninController(scene, showToast);
+
+function handleResize() {
+  const rect = viewport.getBoundingClientRect();
+  const w = Math.max(320, Math.floor(rect.width));
+  const h = Math.max(240, Math.floor(rect.height));
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+
+  const pr = renderer.getPixelRatio();
+  const rw = Math.floor(w * pr);
+  const rh = Math.floor(h * pr);
+  renderTarget.setSize(rw, rh);
+  postUniforms.uResolution.value.set(rw, rh);
+
+  const gx = Math.floor(rw / postUniforms.uCellSize.value);
+  const gy = Math.floor(rh / postUniforms.uCellSize.value);
+  document.getElementById('stat-grid').textContent = `${gx} × ${gy}`;
+}
+window.addEventListener('resize', handleResize);
+
+// 3. Керування камерою, клавіатурою та UI лабораторії
+const keys = {};
+let camYaw = 0.52, camPitch = 0.34, camDist = 5.4;
+let targetCamYaw = camYaw, targetCamPitch = camPitch, targetCamDist = camDist;
+
+window.addEventListener('keydown', (e) => {
+  keys[e.code] = true;
+  if (e.code === 'Space') { e.preventDefault(); ronin.triggerSlash(); }
+});
+window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+let dragging = false, lastX = 0, lastY = 0, dragMoved = false;
+canvas.addEventListener('pointerdown', (e) => {
+  dragging = true; dragMoved = false; lastX = e.clientX; lastY = e.clientY;
+});
+window.addEventListener('pointermove', (e) => {
+  if (!dragging) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  if (Math.hypot(dx, dy) > 4) dragMoved = true;
+  lastX = e.clientX; lastY = e.clientY;
+  targetCamYaw -= dx * 0.007;
+  targetCamPitch = Math.max(0.12, Math.min(1.15, targetCamPitch + dy * 0.006));
+});
+window.addEventListener('pointerup', () => {
+  if (dragging && !dragMoved) ronin.triggerSlash();
+  dragging = false;
+});
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  targetCamDist = Math.max(3.2, Math.min(24.0, targetCamDist + e.deltaY * 0.008));
+}, { passive: false });
+
+function setViewMode(m) {
+  postUniforms.uViewMode.value = m;
+  document.getElementById('mode-ascii').classList.toggle('active', m === 0);
+  document.getElementById('mode-split').classList.toggle('active', m === 1);
+  document.getElementById('mode-raw').classList.toggle('active', m === 2);
+  document.getElementById('split-badges').classList.toggle('show', m === 1);
+}
+document.getElementById('mode-ascii').addEventListener('click', () => setViewMode(0));
+document.getElementById('mode-split').addEventListener('click', () => setViewMode(1));
+document.getElementById('mode-raw').addEventListener('click', () => setViewMode(2));
+
+document.getElementById('cam-close').addEventListener('click', (e) => {
+  targetCamDist = 5.4; targetCamPitch = 0.34; targetCamYaw = 0.52;
+  e.target.classList.add('active');
+  document.getElementById('cam-iso').classList.remove('active');
+});
+document.getElementById('cam-iso').addEventListener('click', (e) => {
+  targetCamDist = 17.5; targetCamPitch = 0.72; targetCamYaw = 0.65;
+  e.target.classList.add('active');
+  document.getElementById('cam-close').classList.remove('active');
+});
+
+document.getElementById('btn-toggle-lab').addEventListener('click', () => {
+  document.getElementById('lab-panel').classList.toggle('collapsed');
+});
+
+document.getElementById('sl-cell').addEventListener('input', (e) => {
+  const v = Number(e.target.value);
+  postUniforms.uCellSize.value = v;
+  document.getElementById('val-cell').textContent = `${v} px`;
+  handleResize();
+});
+document.getElementById('sl-contrast').addEventListener('input', (e) => {
+  const v = Number(e.target.value);
+  postUniforms.uContrast.value = v;
+  document.getElementById('val-contrast').textContent = v.toFixed(2);
+});
+document.getElementById('sl-edge').addEventListener('input', (e) => {
+  const v = Number(e.target.value);
+  postUniforms.uEdgeWeight.value = v;
+  document.getElementById('val-edge').textContent = `${Math.round(v * 100)}%`;
+});
+document.getElementById('sl-rim').addEventListener('input', (e) => {
+  const v = Number(e.target.value);
+  rimLight.intensity = v;
+  document.getElementById('val-rim').textContent = v.toFixed(2);
+});
+document.getElementById('sel-palette').addEventListener('change', (e) => {
+  postUniforms.uPalette.value = Number(e.target.value);
+});
+
+const glbInput = document.getElementById('glb-input');
+const btnReset = document.getElementById('btn-reset-ronin');
+const onModelPick = (file) => ronin.loadCustomGLB(file, () => { btnReset.style.display = 'inline-flex'; });
+
+document.getElementById('btn-load-glb').addEventListener('click', () => glbInput.click());
+document.getElementById('btn-pick-glb2').addEventListener('click', () => glbInput.click());
+glbInput.addEventListener('change', (e) => { if (e.target.files[0]) onModelPick(e.target.files[0]); });
+btnReset.addEventListener('click', () => {
+  ronin.resetToRonin();
+  btnReset.style.display = 'none';
+});
+
+const dropOverlay = document.getElementById('drop-overlay');
+viewport.addEventListener('dragover', (e) => { e.preventDefault(); dropOverlay.classList.add('show'); });
+viewport.addEventListener('dragleave', (e) => { if (e.target === dropOverlay) dropOverlay.classList.remove('show'); });
+viewport.addEventListener('drop', (e) => {
+  e.preventDefault();
+  dropOverlay.classList.remove('show');
+  if (e.dataTransfer.files && e.dataTransfer.files[0]) onModelPick(e.dataTransfer.files[0]);
+});
+
+// 4. Головний цикл
+handleResize();
+let prevTs = 0, fpsFrames = 0, fpsAccum = 0;
+
+function animate(ts) {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.05, prevTs ? (ts - prevTs) / 1000 : 0.016);
+  prevTs = ts;
+  const t = ts * 0.001;
+
+  fpsFrames++; fpsAccum += dt;
+  if (fpsAccum >= 0.5) {
+    document.getElementById('stat-fps').textContent = String(Math.round(fpsFrames / fpsAccum));
+    fpsFrames = 0; fpsAccum = 0;
+  }
+
+  const isSlashing = ronin.update(t, dt, keys, camYaw);
+  updateWorld(t, dt, ronin.root.position, isSlashing);
+
+  camYaw += (targetCamYaw - camYaw) * Math.min(1, dt * 8);
+  camPitch += (targetCamPitch - camPitch) * Math.min(1, dt * 8);
+  camDist += (targetCamDist - camDist) * Math.min(1, dt * 8);
+
+  const lookTarget = new THREE.Vector3(ronin.root.position.x, 1.35, ronin.root.position.z - (camDist > 11 ? 2.2 : 0));
+  camera.position.set(
+    lookTarget.x + Math.sin(camYaw) * Math.cos(camPitch) * camDist,
+    lookTarget.y + Math.sin(camPitch) * camDist,
+    lookTarget.z + Math.cos(camYaw) * Math.cos(camPitch) * camDist
+  );
+  camera.lookAt(lookTarget);
+
+  // Прохід 1 -> 3D у буфер; Прохід 2 -> GLSL ASCII на екран
+  renderer.setRenderTarget(renderTarget);
+  renderer.render(scene, camera);
+  renderer.setRenderTarget(null);
+  renderer.render(postScene, postCam);
+}
+
+requestAnimationFrame(animate);

@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>ASCII RONIN — 3D GLSL Проєкт</title>
+  <meta name="theme-color" content="#07080b">
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./vendor/three.module.min.js"
+    }
+  }
+  </script>
+
+  <style>
+    :root {
+      --amber: #f59e0b;
+      --amber-soft: #fde68a;
+      --cyan: #5eead4;
+      --bg: #07080b;
+      --panel: rgba(12, 14, 20, 0.9);
+      --border: rgba(245, 158, 11, 0.35);
+      --text: #e5e7eb;
+      --muted: #9ca3af;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+
+    html, body {
+      width: 100%; height: 100%; height: 100dvh; overflow: hidden;
+      background: var(--bg); color: var(--text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    .app { width: 100vw; height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+
+    .topbar {
+      height: 46px; flex-shrink: 0;
+      background: linear-gradient(180deg, rgba(17, 19, 27, 0.98), rgba(9, 10, 14, 0.96));
+      border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 12px; gap: 8px; z-index: 40;
+    }
+
+    .brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .title { font-size: 13px; font-weight: 800; color: var(--amber-soft); letter-spacing: 1px; white-space: nowrap; }
+    .tag {
+      font-size: 10px; padding: 2px 6px; border-radius: 3px;
+      background: rgba(245, 158, 11, 0.16); border: 1px solid var(--amber); color: var(--amber-soft);
+    }
+
+    .toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; overflow-x: auto; }
+
+    .btn {
+      background: rgba(24, 27, 38, 0.9); color: var(--text);
+      border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 4px;
+      padding: 5px 9px; font-family: inherit; font-size: 11px; font-weight: 700;
+      cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 5px;
+      transition: all 0.15s; white-space: nowrap;
+    }
+    .btn:hover, .btn.active {
+      border-color: var(--amber); color: #fff;
+      background: rgba(245, 158, 11, 0.22);
+      box-shadow: 0 0 10px rgba(245, 158, 11, 0.25);
+    }
+    .btn.primary { border-color: var(--cyan); color: var(--cyan); }
+
+    .viewport { position: relative; flex: 1; width: 100%; overflow: hidden; background: #040507; }
+    #webgl-canvas { width: 100%; height: 100%; display: block; }
+
+    .lab-panel {
+      position: absolute; top: 12px; right: 12px; width: 280px; max-height: calc(100% - 62px);
+      overflow-y: auto; background: var(--panel); border: 1px solid var(--border);
+      border-radius: 8px; padding: 12px; z-index: 30; backdrop-filter: blur(8px);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.75);
+      display: flex; flex-direction: column; gap: 11px;
+      transition: transform 0.2s ease, opacity 0.2s ease;
+    }
+    .lab-panel.collapsed { transform: translateX(310px); opacity: 0; pointer-events: none; }
+
+    .panel-section { border-bottom: 1px solid rgba(255, 255, 255, 0.08); padding-bottom: 9px; }
+    .panel-section:last-child { border-bottom: none; padding-bottom: 0; }
+    .sec-h { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; color: var(--amber); margin-bottom: 7px; font-weight: 700; }
+
+    .ctrl-row { display: flex; flex-direction: column; gap: 4px; margin-bottom: 7px; }
+    .ctrl-row:last-child { margin-bottom: 0; }
+    .ctrl-label { display: flex; justify-content: space-between; font-size: 11px; color: #d1d5db; }
+    .ctrl-label b { color: var(--amber-soft); }
+
+    input[type="range"] { width: 100%; accent-color: var(--amber); cursor: pointer; height: 5px; }
+
+    select {
+      width: 100%; background: #12151f; color: var(--text);
+      border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 4px;
+      padding: 5px 8px; font-family: inherit; font-size: 11px; cursor: pointer;
+    }
+
+    .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .btn-full { width: 100%; justify-content: center; padding: 7px 10px; }
+
+    .stat-line { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; }
+    .stat-line span:last-child { color: var(--cyan); }
+
+    .hint-bar {
+      position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
+      background: rgba(10, 12, 18, 0.82); border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 20px; padding: 6px 14px; font-size: 11px; color: #d1d5db;
+      z-index: 25; white-space: nowrap; max-width: 94%; overflow: hidden; text-overflow: ellipsis;
+      pointer-events: none;
+    }
+    .hint-bar b { color: var(--amber-soft); }
+
+    .split-badges {
+      position: absolute; top: 12px; left: 12px; display: none; gap: 8px; z-index: 25; pointer-events: none;
+    }
+    .split-badges.show { display: flex; }
+    .s-badge {
+      background: rgba(10, 12, 18, 0.85); border: 1px solid var(--border);
+      padding: 4px 10px; border-radius: 4px; font-size: 11px; color: var(--amber-soft);
+    }
+
+    .drop-overlay {
+      position: absolute; inset: 0; z-index: 50; display: none;
+      background: rgba(7, 10, 16, 0.86); border: 3px dashed var(--amber);
+      align-items: center; justify-content: center; flex-direction: column; gap: 10px;
+      font-size: 16px; color: var(--amber-soft);
+    }
+    .drop-overlay.show { display: flex; }
+
+    .toast {
+      position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+      background: rgba(16, 18, 26, 0.94); border: 1px solid var(--amber);
+      color: var(--amber-soft); padding: 6px 16px; border-radius: 18px;
+      font-size: 12px; z-index: 45; opacity: 0; pointer-events: none; transition: opacity 0.25s;
+    }
+    .toast.show { opacity: 1; }
+
+    @media (max-width: 680px) {
+      .title span { display: none; }
+      .lab-panel { width: 245px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="title">⚔️ <span>ASCII RONIN</span></div>
+        <span class="tag">3D GLSL ENGINE</span>
+      </div>
+
+      <div class="toolbar">
+        <button class="btn active" id="mode-ascii">ASCII</button>
+        <button class="btn" id="mode-split">3D | ASCII</button>
+        <button class="btn" id="mode-raw">Чисте 3D</button>
+        <button class="btn primary" id="btn-load-glb">📦 .GLB модель</button>
+        <input type="file" id="glb-input" accept=".glb,.gltf" hidden>
+        <button class="btn" id="btn-toggle-lab">⚙️ Налаштування</button>
+      </div>
+    </header>
+
+    <main class="viewport" id="viewport">
+      <canvas id="webgl-canvas"></canvas>
+
+      <div class="split-badges" id="split-badges">
+        <span class="s-badge">← Оригінал 3D (до шейдера)</span>
+        <span class="s-badge">GLSL ASCII-шейдер (після) →</span>
+      </div>
+
+      <div class="toast" id="toast">Готово!</div>
+
+      <div class="drop-overlay" id="drop-overlay">
+        <div style="font-size:44px;">📦</div>
+        <div>Відпустіть .GLB / .GLTF файл, щоб побачити вашу 3D-модель в ASCII!</div>
+      </div>
+
+      <aside class="lab-panel" id="lab-panel">
+        <div class="panel-section">
+          <div class="sec-h">🎬 Ракурс</div>
+          <div class="btn-row">
+            <button class="btn active" id="cam-close" style="justify-content:center;">🗡️ Самурай</button>
+            <button class="btn" id="cam-iso" style="justify-content:center;">⛪ Собор</button>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <div class="sec-h">🔤 Параметри ASCII-шейдера</div>
+
+          <div class="ctrl-row">
+            <div class="ctrl-label"><span>Розмір символу</span><b id="val-cell">8 px</b></div>
+            <input type="range" id="sl-cell" min="6" max="18" step="1" value="8">
+          </div>
+
+          <div class="ctrl-row">
+            <div class="ctrl-label"><span>Контраст світла</span><b id="val-contrast">1.25</b></div>
+            <input type="range" id="sl-contrast" min="0.7" max="2.2" step="0.05" value="1.25">
+          </div>
+
+          <div class="ctrl-row">
+            <div class="ctrl-label"><span>Контури Sobel (/ \ | -)</span><b id="val-edge">85%</b></div>
+            <input type="range" id="sl-edge" min="0" max="1" step="0.05" value="0.85">
+          </div>
+
+          <div class="ctrl-row">
+            <div class="ctrl-label"><span>Rim Light (силует моделі)</span><b id="val-rim">1.60</b></div>
+            <input type="range" id="sl-rim" min="0" max="2.5" step="0.1" value="1.6">
+          </div>
+
+          <div class="ctrl-row">
+            <div class="ctrl-label"><span>Кольорова схема</span></div>
+            <select id="sel-palette">
+              <option value="0">Готика (Сталь + Янтар)</option>
+              <option value="1">Насичений колір 3D-сцени</option>
+              <option value="2">Зелена Матриця</option>
+              <option value="3">Чорно-білий термінал</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <div class="sec-h">📦 Тест власної 3D-моделі</div>
+          <button class="btn btn-full primary" id="btn-pick-glb2">📂 Завантажити .GLB / .GLTF</button>
+          <button class="btn btn-full" id="btn-reset-ronin" style="margin-top:6px; display:none;">↩ Повернути Самурая</button>
+          <p style="font-size:10px; color:var(--muted); margin-top:6px; line-height:1.45;">
+            Перетягніть будь-який <code>.glb</code> файл на екран — рушій автоматично піджене масштаб і додасть контурне світло (Rim Light).
+          </p>
+        </div>
+
+        <div class="panel-section">
+          <div class="stat-line"><span>FPS:</span><span id="stat-fps">60</span></div>
+          <div class="stat-line"><span>Сітка символів:</span><span id="stat-grid">0 × 0</span></div>
+        </div>
+      </aside>
+
+      <div class="hint-bar">
+        <b>WASD</b> — рух самурая • <b>Пробіл / Клік</b> — удар катаною • <b>Тягнути мишею</b> — камера • <b>Колесо</b> — зум • <b>.GLB</b> — перетягніть на екран
+      </div>
+    </main>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
