@@ -18,6 +18,9 @@ function createGroundTexture() {
 }
 
 export function buildCathedralWorld(scene) {
+  const worldGroup = new THREE.Group();
+  scene.add(worldGroup);
+
   scene.background = new THREE.Color(0x06080e);
   scene.fog = new THREE.FogExp2(0x06080e, 0.032);
 
@@ -46,7 +49,7 @@ export function buildCathedralWorld(scene) {
   );
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
-  scene.add(ground);
+  worldGroup.add(ground);
 
   // Готичний собор
   const church = new THREE.Group();
@@ -96,7 +99,7 @@ export function buildCathedralWorld(scene) {
     church.add(pt);
     churchLights.push(pt);
   }
-  scene.add(church);
+  worldGroup.add(church);
 
   // Кована огорожа з ліхтарями
   const fenceMat = new THREE.MeshStandardMaterial({ color: 0x5c6678, metalness: 0.4, roughness: 0.7 });
@@ -104,22 +107,22 @@ export function buildCathedralWorld(scene) {
     if (Math.abs(x) < 1.6) continue;
     const bar = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.5, 0.12), fenceMat);
     bar.position.set(x, 0.75, -3.2);
-    scene.add(bar);
+    worldGroup.add(bar);
   }
   const railTop = new THREE.Mesh(new THREE.BoxGeometry(9.5, 0.1, 0.12), fenceMat);
   railTop.position.set(-6.3, 1.35, -3.2);
-  scene.add(railTop);
+  worldGroup.add(railTop);
   const railTopR = railTop.clone();
   railTopR.position.x = 6.3;
-  scene.add(railTopR);
+  worldGroup.add(railTopR);
 
   [-1.9, 1.9, -7.5, 7.5].forEach((lx) => {
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 2.7, 6), fenceMat);
     post.position.set(lx, 1.35, -3.2);
-    scene.add(post);
+    worldGroup.add(post);
     const lamp = new THREE.Mesh(new THREE.OctahedronGeometry(0.26, 0), windowGlowMat);
     lamp.position.set(lx, 2.85, -3.2);
-    scene.add(lamp);
+    worldGroup.add(lamp);
     const pl = new THREE.PointLight(0xff9d2e, 1.6, 8);
     pl.position.set(lx, 2.9, -2.9);
     scene.add(pl);
@@ -143,7 +146,7 @@ export function buildCathedralWorld(scene) {
     b.position.set(x, y, z);
     tree.add(b);
   });
-  scene.add(tree);
+  worldGroup.add(tree);
 
   // Вогняні іскри навколо героя
   const SPARK_COUNT = 55;
@@ -184,5 +187,5 @@ export function buildCathedralWorld(scene) {
     sparkGeo.attributes.position.needsUpdate = true;
   }
 
-  return { rimLight, updateWorld };
+  return { worldGroup, rimLight, updateWorld };
 }

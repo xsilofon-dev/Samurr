@@ -15,7 +15,9 @@ function showToast(text) {
   toastTimer = setTimeout(() => toastEl.classList.remove('show'), 3200);
 }
 
-// 1. WebGL Renderer & Offscreen Buffer (RenderTarget)
+// 1. WebGL Renderer + два Offscreen буфери:
+//    sceneRT       — повна освітлена 3D-сцена
+//    heroNormalRT  — 3D-нормалі та маска видимого героя (для подвійної сітки ASCII + 3D-контурів!)
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -25,15 +27,21 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 140);
 
-const renderTarget = new THREE.WebGLRenderTarget(800, 600, {
-  minFilter: THREE.LinearFilter,
-  magFilter: THREE.LinearFilter,
+const rtOpts = { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, format: THREE.RGBAFormat };
+const sceneRT = new THREE.WebGLRenderTarget(800, 600, rtOpts);
+const heroNormalRT = new THREE.WebGLRenderTarget(800, 600, {
+  minFilter: THREE.NearestFilter,
+  magFilter: THREE.NearestFilter,
   format: THREE.RGBAFormat,
 });
 
-// 2. Модулі проєкту: GLSL-шейдер + 3D-світ + Герой
-const { postScene, postCam, uniforms: postUniforms } = createAsciiPostPass(renderTarget);
-const { rimLight, updateWorld } = buildCathedralWorld(scene);
+// Матеріали для проходу нормалей героя з коректним перекриттям світом (Z-occlusion)
+const depthOnlyMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true });
+const heroNormalMat = new THREE.MeshNormalMaterial({ side: THREE.DoubleSide });
+
+// 2. Модулі проєкту: Dual-Res GLSL-шейдер + 3D-світ + Герой
+const { postScene, postCam, uniforms: postUniforms } = createAsciiPostPass(sceneRT, heroNormalRT);
+const { worldGroup, rimLight, updateWorld } = buildCathedralWorld(scene);
 const ronin = createRoninController(scene, showToast);
 
 function handleResize() {
@@ -47,12 +55,13 @@ function handleResize() {
   const pr = renderer.getPixelRatio();
   const rw = Math.floor(w * pr);
   const rh = Math.floor(h * pr);
-  renderTarget.setSize(rw, rh);
+  sceneRT.setSize(rw, rh);
+  heroNormalRT.setSize(rw, rh);
   postUniforms.uResolution.value.set(rw, rh);
 
-  const gx = Math.floor(rw / postUniforms.uCellSize.value);
-  const gy = Math.floor(rh / postUniforms.uCellSize.value);
-  document.getElementById('stat-grid').textContent = `${gx} × ${gy}`;
+  const gx = Math.floor(rw / postUniforms.uHeroCellSize.value);
+  const gy = Math.floor(rh / postUniforms.uHeroCellSize.value);
+  document.getElementById('stat-grid').textContent = `${gx} × ${gy} (герой)`;
 }
 window.addEventListener('resize', handleResize);
 
@@ -114,11 +123,16 @@ document.getElementById('btn-toggle-lab').addEventListener('click', () => {
   document.getElementById('lab-panel').classList.toggle('collapsed');
 });
 
+document.getElementById('sl-hero-cell').addEventListener('input', (e) => {
+  const v = Number(e.target.value);
+  postUniforms.uHeroCellSize.value = v;
+  document.getElementById('val-hero-cell').textContent = `${v} px`;
+  handleResize();
+});
 document.getElementById('sl-cell').addEventListener('input', (e) => {
   const v = Number(e.target.value);
-  postUniforms.uCellSize.value = v;
+  postUniforms.uWorldCellSize.value = v;
   document.getElementById('val-cell').textContent = `${v} px`;
-  handleResize();
 });
 document.getElementById('sl-contrast').addEventListener('input', (e) => {
   const v = Number(e.target.value);
@@ -160,9 +174,42 @@ viewport.addEventListener('drop', (e) => {
   if (e.dataTransfer.files && e.dataTransfer.files[0]) onModelPick(e.dataTransfer.files[0]);
 });
 
-// 4. Головний цикл
+// 4. Головний цикл (3 GPU-проходи: 3D-сцена -> 3D-нормалі героя -> Dual-Res ASCII)
 handleResize();
 let prevTs = 0, fpsFrames = 0, fpsAccum = 0;
+
+function renderHeroNormalMask() {
+  const prevBg = scene.background;
+  const prevFog = scene.fog;
+  const prevAutoClear = renderer.autoClear;
+
+  scene.background = null;
+  scene.fog = null;
+  renderer.setRenderTarget(heroNormalRT);
+  renderer.setClearColor(0x000000, 0);
+  renderer.clear(true, true, false);
+  renderer.autoClear = false;
+
+  // Записуємо глибину світу (щоб стіни/огорожа перекривали героя)
+  const heroVis = ronin.root.visible;
+  ronin.root.visible = false;
+  scene.overrideMaterial = depthOnlyMat;
+  renderer.render(scene, camera);
+
+  // Рендеримо нормалі самого героя з alpha = 1
+  const worldVis = worldGroup.visible;
+  worldGroup.visible = false;
+  ronin.root.visible = heroVis;
+  scene.overrideMaterial = heroNormalMat;
+  renderer.render(scene, camera);
+
+  // Відновлюємо стан сцени
+  scene.overrideMaterial = null;
+  worldGroup.visible = worldVis;
+  scene.background = prevBg;
+  scene.fog = prevFog;
+  renderer.autoClear = prevAutoClear;
+}
 
 function animate(ts) {
   requestAnimationFrame(animate);
@@ -191,9 +238,16 @@ function animate(ts) {
   );
   camera.lookAt(lookTarget);
 
-  // Прохід 1 -> 3D у буфер; Прохід 2 -> GLSL ASCII на екран
-  renderer.setRenderTarget(renderTarget);
+  // Прохід 1: Повна 3D-сцена у sceneRT
+  renderer.setRenderTarget(sceneRT);
+  renderer.setClearColor(0x06080e, 1);
+  renderer.clear();
   renderer.render(scene, camera);
+
+  // Прохід 2: 3D-нормалі та маска героя у heroNormalRT
+  renderHeroNormalMask();
+
+  // Прохід 3: Dual-Resolution GLSL ASCII на екран
   renderer.setRenderTarget(null);
   renderer.render(postScene, postCam);
 }

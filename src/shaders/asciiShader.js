@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 /**
  * Перші 16 символів — шкала яскравості від темного до найщільнішого.
- * Останні 4 символи (індекси 16..19) — напрямні контури Sobel: |  -  /  \
+ * Останні 4 символи (індекси 16..19) — напрямні контури: |  -  /  \
  */
 export const DENSITY_GLYPHS = [' ', '.', ',', ':', ';', '~', '+', '-', '=', '<', '>', '*', '#', 'H', 'N', '@'];
 export const EDGE_GLYPHS = ['|', '-', '/', '\\'];
@@ -44,13 +44,22 @@ const ASCII_VERT = `
   }
 `;
 
+/**
+ * ПРОСУНУТИЙ DUAL-RESOLUTION GLSL ASCII-ШЕЙДЕР:
+ * - Шар Героя (tHeroNormal.a > 0.5): дрібна деталізована сітка (uHeroCellSize)
+ *   + справжній 3D-детектор контурів по векторах нормалей геометрії!
+ * - Шар Світу (фон/земля/собор): крупніша атмосферна сітка (uWorldCellSize)
+ *   + Sobel-контури по яскравості.
+ */
 const ASCII_FRAG = `
   precision highp float;
 
   uniform sampler2D tScene;
+  uniform sampler2D tHeroNormal;
   uniform sampler2D tAtlas;
   uniform vec2 uResolution;
-  uniform float uCellSize;
+  uniform float uWorldCellSize;
+  uniform float uHeroCellSize;
   uniform float uContrast;
   uniform float uEdgeWeight;
   uniform int uPalette;     // 0=Готика, 1=Повний колір, 2=Матриця, 3=Ч/Б
@@ -74,28 +83,53 @@ const ASCII_FRAG = `
       return;
     }
 
-    vec2 grid = floor(uResolution / uCellSize);
+    // Перевіряємо, чи поточний піксель належить герою (по буферу нормалей із z-окклюзією)
+    vec2 heroGrid = floor(uResolution / uHeroCellSize);
+    vec2 heroCellCenter = (floor(vUv * heroGrid) + 0.5) / heroGrid;
+    vec4 heroSample = texture2D(tHeroNormal, heroCellCenter);
+    bool isHero = heroSample.a > 0.45;
+
+    float cellSize = isHero ? uHeroCellSize : uWorldCellSize;
+    vec2 grid = floor(uResolution / cellSize);
     vec2 cellIdx = floor(vUv * grid);
     vec2 cellCenter = (cellIdx + 0.5) / grid;
     vec2 localUv = fract(vUv * grid);
-
-    // Детектор контурів Sobel (сусідні клітинки)
     vec2 stepUv = 1.0 / grid;
+
     vec3 col = texture2D(tScene, cellCenter).rgb;
-    float cL = luma(texture2D(tScene, cellCenter + vec2(-stepUv.x, 0.0)).rgb);
-    float cR = luma(texture2D(tScene, cellCenter + vec2( stepUv.x, 0.0)).rgb);
-    float cU = luma(texture2D(tScene, cellCenter + vec2(0.0,  stepUv.y)).rgb);
-    float cD = luma(texture2D(tScene, cellCenter + vec2(0.0, -stepUv.y)).rgb);
+    float gx = 0.0;
+    float gy = 0.0;
+    float edgeMag = 0.0;
 
-    float gx = cR - cL;
-    float gy = cU - cD;
-    float edgeMag = length(vec2(gx, gy));
+    if (isHero) {
+      // 3D-контури по нормалях та силуету героя (супер-чіткі складки, капелюх і катана!)
+      vec4 nL = texture2D(tHeroNormal, cellCenter + vec2(-stepUv.x, 0.0));
+      vec4 nR = texture2D(tHeroNormal, cellCenter + vec2( stepUv.x, 0.0));
+      vec4 nU = texture2D(tHeroNormal, cellCenter + vec2(0.0,  stepUv.y));
+      vec4 nD = texture2D(tHeroNormal, cellCenter + vec2(0.0, -stepUv.y));
 
-    // Гамма-корекція для чітких півтонів землі й одягу
-    float br = clamp(pow(max(luma(col), 0.0001), 0.65) * uContrast, 0.0, 1.0);
+      float diffX = length(nR.rgb - nL.rgb) + abs(nR.a - nL.a) * 1.4;
+      float diffY = length(nU.rgb - nD.rgb) + abs(nU.a - nD.a) * 1.4;
+      gx = (nR.a - nL.a) + (luma(nR.rgb) - luma(nL.rgb));
+      gy = (nU.a - nD.a) + (luma(nU.rgb) - luma(nD.rgb));
+      edgeMag = length(vec2(diffX, diffY)) * 0.55;
+    } else {
+      // Sobel по яскравості для фону, землі та собору
+      float cL = luma(texture2D(tScene, cellCenter + vec2(-stepUv.x, 0.0)).rgb);
+      float cR = luma(texture2D(tScene, cellCenter + vec2( stepUv.x, 0.0)).rgb);
+      float cU = luma(texture2D(tScene, cellCenter + vec2(0.0,  stepUv.y)).rgb);
+      float cD = luma(texture2D(tScene, cellCenter + vec2(0.0, -stepUv.y)).rgb);
+      gx = cR - cL;
+      gy = cU - cD;
+      edgeMag = length(vec2(gx, gy));
+    }
+
+    // Гамма-корекція для півтонів (на герої трохи вищий контраст)
+    float br = clamp(pow(max(luma(col), 0.0001), isHero ? 0.58 : 0.68) * uContrast, 0.0, 1.0);
 
     float glyphIdx = floor(br * 15.99);
-    bool isEdge = (edgeMag > (0.42 - uEdgeWeight * 0.24)) && (uEdgeWeight > 0.01) && (br > 0.06);
+    float thresh = isHero ? (0.48 - uEdgeWeight * 0.26) : (0.42 - uEdgeWeight * 0.24);
+    bool isEdge = (edgeMag > thresh) && (uEdgeWeight > 0.01) && (br > 0.05);
 
     if (isEdge) {
       float ang = atan(gy, gx);
@@ -117,19 +151,19 @@ const ASCII_FRAG = `
     vec3 tint;
     if (uPalette == 0) {
       float warmth = clamp((col.r - col.b) * 2.6, 0.0, 1.0);
-      vec3 coldSteel = vec3(0.84, 0.90, 0.98) * (0.34 + br * 1.05);
-      vec3 warmAmber = vec3(1.0, 0.68, 0.22) * (0.52 + br * 1.2);
+      vec3 coldSteel = vec3(0.86, 0.91, 0.99) * (isHero ? (0.42 + br * 1.12) : (0.30 + br * 0.96));
+      vec3 warmAmber = vec3(1.0, 0.68, 0.22) * (0.54 + br * 1.22);
       tint = mix(coldSteel, warmAmber, warmth);
       if (isEdge) tint *= 1.25;
     } else if (uPalette == 1) {
-      tint = pow(col, vec3(0.82)) * 1.35;
+      tint = pow(col, vec3(0.80)) * (isHero ? 1.45 : 1.30);
     } else if (uPalette == 2) {
-      tint = vec3(0.18, 0.96, 0.44) * (0.22 + br * 1.15);
+      tint = vec3(0.18, 0.96, 0.44) * (0.24 + br * 1.18);
     } else {
-      tint = vec3(0.92) * (0.2 + br * 1.1);
+      tint = vec3(0.94) * (0.22 + br * 1.12);
     }
 
-    vec3 bgCol = vec3(0.025, 0.03, 0.045);
+    vec3 bgCol = vec3(0.022, 0.026, 0.04);
     vec3 finalCol = mix(bgCol, tint, mask);
 
     if (uViewMode == 1 && abs(vUv.x - 0.5) < 0.002) {
@@ -140,16 +174,18 @@ const ASCII_FRAG = `
   }
 `;
 
-export function createAsciiPostPass(renderTarget) {
+export function createAsciiPostPass(sceneRT, heroNormalRT) {
   const postScene = new THREE.Scene();
   const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const atlasTex = createAsciiAtlasTexture();
 
   const uniforms = {
-    tScene: { value: renderTarget.texture },
+    tScene: { value: sceneRT.texture },
+    tHeroNormal: { value: heroNormalRT.texture },
     tAtlas: { value: atlasTex },
     uResolution: { value: new THREE.Vector2(800, 600) },
-    uCellSize: { value: 8.0 },
+    uWorldCellSize: { value: 11.0 },
+    uHeroCellSize: { value: 6.0 },
     uContrast: { value: 1.25 },
     uEdgeWeight: { value: 0.85 },
     uPalette: { value: 0 },
