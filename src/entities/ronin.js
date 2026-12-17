@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from '../../vendor/GLTFLoader.js';
-import { buildAutoRiggedSkinnedMesh } from './autoRig.js?v=9';
-import { createRoninCape } from './capePhysics.js?v=9';
+import { buildAutoRiggedSkinnedMesh } from './autoRig.js?v=10';
+import { createRoninCape } from './capePhysics.js?v=10';
 
 function easeOutCubic(x) {
   return 1 - Math.pow(1 - x, 3);

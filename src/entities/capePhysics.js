@@ -17,14 +17,18 @@ export function createRoninCape(scene) {
   const colors = new Float32Array(N * 3);
   const pinned = new Uint8Array(N);
 
-  // Комір плаща природно обгортає плечі (на кістці chest)
+  // Комір плаща обгортає саме ШИЮ (під капелюхом: chest y=1.90 + 0.27 = 2.17 м!) і м'яко лягає на плечі
   const collarLocal = [];
   for (let c = 0; c < COLS; c++) {
     const u = c / (COLS - 1);
     const s = (u - 0.5) * 2.0; // -1..+1
-    const x = s * 0.36;
-    const z = -0.20 + (s * s) * 0.16;
-    const y = 0.04 - (s * s) * 0.06;
+    // Вужче півколо навколо шиї спереду-позаду, щоб тканина спадала з шиї на плечі!
+    const angle = s * (Math.PI * 0.62); // обгортає задню та бічні сторони шиї (~225°)
+    const radX = 0.21;
+    const radZ = 0.17;
+    const x = Math.sin(angle) * radX;
+    const z = -Math.cos(angle) * radZ + 0.01;
+    const y = 0.27 - (s * s) * 0.05;
     collarLocal.push(new THREE.Vector3(x, y, z));
     pinned[c] = 1;
   }
@@ -38,7 +42,8 @@ export function createRoninCape(scene) {
 
   for (let r = 0; r < ROWS; r++) {
     const v = r / (ROWS - 1);
-    const widthScale = 1.0 + v * 0.85;
+    // Від вузького коміра на шиї (0.21) плавно розширюється на плечах і далі до широкого подолу!
+    const widthScale = 1.0 + Math.pow(v, 0.72) * 2.15;
     for (let c = 0; c < COLS; c++) {
       const u = c / (COLS - 1);
       const s = (u - 0.5) * 2.0;
@@ -46,10 +51,11 @@ export function createRoninCape(scene) {
 
       // Пошарпаний клиноподібний край роніна + вертикальні фалди тканини
       const pleat = Math.sin(u * Math.PI * 6.0) * 0.045 * v;
-      const hemMod = 1.0 + (1.0 - Math.abs(s)) * 0.12 - Math.abs(Math.sin(u * Math.PI * 5.0)) * 0.045 * v;
-      const lx = s * 0.36 * widthScale;
-      const ly = -v * 1.54 * hemMod;
-      const lz = -0.20 + (s * s) * 0.14 * (1 - v * 0.6) - v * 0.10 + pleat;
+      const hemMod = 1.0 + (1.0 - Math.abs(s)) * 0.10 - Math.abs(Math.sin(u * Math.PI * 5.0)) * 0.045 * v;
+      const colP = collarLocal[c];
+      const lx = colP.x * widthScale;
+      const ly = colP.y - v * 1.74 * hemMod;
+      const lz = colP.z - v * 0.22 + pleat;
       restGrid.push([lx, ly, lz]);
 
       // Градієнт кольору вздовж тканини (додає глибини та контурів на контрасті 2.2)
@@ -129,7 +135,7 @@ export function createRoninCape(scene) {
       for (let c = 0; c < COLS; c++) {
         const idx = r * COLS + c;
         const rg = restGrid[idx];
-        tmpV.set(rg[0], 0.04 + rg[1], rg[2]);
+        tmpV.set(rg[0], rg[1], rg[2]);
         chestBone.localToWorld(tmpV);
         const o = idx * 3;
         pos[o] = prev[o] = tmpV.x;
@@ -209,13 +215,13 @@ export function createRoninCape(scene) {
       pos[o + 2] = z + vz + az * dt2;
     }
 
-    // Колізія зі спиною, тазом і ногами (трохи спереду по Z, щоб плащ обтікав спину без проникнення)
-    cTorso.set(0, -0.10, 0.08); chestBone.localToWorld(cTorso);
+    // Колізія з плечима, спиною, тазом і ногами (плащ м'яко обтікає верх спини від шиї!)
+    cTorso.set(0, 0.04, 0.05);  chestBone.localToWorld(cTorso);
     cHips.set(0, 0.02, 0.08);   hipsBone.localToWorld(cHips);
     cLegs.set(0, -0.44, 0.08);  hipsBone.localToWorld(cLegs);
 
     const colliders = [
-      [cTorso.x, cTorso.y, cTorso.z, 0.34],
+      [cTorso.x, cTorso.y, cTorso.z, 0.31],
       [cHips.x,  cHips.y,  cHips.z,  0.37],
       [cLegs.x,  cLegs.y,  cLegs.z,  0.33],
     ];
