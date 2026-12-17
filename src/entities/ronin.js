@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from '../../vendor/GLTFLoader.js';
-import { buildAutoRiggedSkinnedMesh } from './autoRig.js?v=6';
+import { buildAutoRiggedSkinnedMesh } from './autoRig.js?v=7';
 
 function easeOutCubic(x) {
   return 1 - Math.pow(1 - x, 3);
@@ -10,6 +10,15 @@ function easeInOutBack(x) {
   return x < 0.5
     ? (Math.pow(2 * x, 2) * ((c1 + 1) * 2 * x - c1)) / 2
     : (Math.pow(2 * x - 2, 2) * ((c1 + 1) * (x * 2 - 2) + c1) + 2) / 2;
+}
+function damp(cur, target, speed, dt) {
+  return cur + (target - cur) * (1 - Math.exp(-speed * dt));
+}
+function dampBone(bone, tx, ty, tz, speed, dt) {
+  const k = 1 - Math.exp(-speed * dt);
+  bone.rotation.x += (tx - bone.rotation.x) * k;
+  bone.rotation.y += (ty - bone.rotation.y) * k;
+  bone.rotation.z += (tz - bone.rotation.z) * k;
 }
 
 export function createRoninController(scene, onNotify) {
@@ -351,14 +360,28 @@ export function createRoninController(scene, onNotify) {
       }
     }
 
-    // === 3. Скелетна біомеханіка 12 кісток ===
+    // === 3. Скелетна біомеханіка 14 кісток із плавним пружинним блендером поз ===
     if (activeRig) {
       const b = activeRig.bones;
       const w = Math.min(1.5, speedBlend);
       const sprintK = Math.max(0, w - 0.95);
       const s = Math.sin(walkPhase);
       const c = Math.cos(walkPhase);
-      const bounce = -Math.cos(walkPhase * 2); // падіння тазу на ударі ноги, підйом на поштовху!
+      const bounce = -Math.cos(walkPhase * 2);
+
+      // Цільові пози для всіх 14 кісток (потім плавно згладжуються без 1-кадрових ривків!)
+      let hipX = 0, hipY = 1.12, hipZ = 0.02;
+      let hipRx = 0, hipRy = 0, hipRz = 0;
+      let spRx = 0, spRy = 0, spRz = 0;
+      let chRx = 0, chRy = 0, chRz = 0;
+      let hdRx = 0, hdRy = 0, hdRz = 0;
+      let luaRx = 0, luaRy = 0, luaRz = -0.52;
+      let lfaRx = -0.35, lfaRy = 0, lfaRz = -0.10;
+      let ruaRx = 0, ruaRy = 0, ruaRz = 0.52;
+      let rfaRx = -0.35, rfaRy = 0.08, rfaRz = 0.10;
+      let ltRx = 0, lsRx = 0.08, lfRx = 0;
+      let rtRx = 0, rsRx = 0.08, rfRx = 0;
+      let poseSpeed = 16;
 
       if (rollTimer > 0) {
         // --- ПЕРЕКАТ (згруповане бойове сальто вперед 360°!) ---
@@ -366,117 +389,124 @@ export function createRoninController(scene, onNotify) {
         const spin = easeOutCubic(rp) * Math.PI * 2;
         const tuck = Math.sin(rp * Math.PI);
 
-        b.hips.position.set(0, 1.22 - tuck * 0.48, 0);
-        b.hips.rotation.set(spin, 0, 0);
+        hipY = 1.12 - tuck * 0.44;
+        hipRx = spin;
+        spRx = 0.62 * tuck;
+        chRx = 0.42 * tuck;
+        hdRx = 0.48 * tuck;
 
-        b.spine.rotation.set(0.65 * tuck, 0, 0);
-        b.chest.rotation.set(0.45 * tuck, 0, 0);
-        b.head.rotation.set(0.55 * tuck, 0, 0);
+        ltRx = -1.32 * tuck; lsRx = 1.72 * tuck; lfRx = 0.35 * tuck;
+        rtRx = -1.22 * tuck; rsRx = 1.72 * tuck; rfRx = 0.35 * tuck;
 
-        b.lThigh.rotation.set(-1.35 * tuck, 0, 0);
-        b.rThigh.rotation.set(-1.25 * tuck, 0, 0);
-        b.lShin.rotation.set(1.75 * tuck, 0, 0);
-        b.rShin.rotation.set(1.75 * tuck, 0, 0);
-
-        b.lUpperArm.rotation.set(-1.1 * tuck, 0, -0.35);
-        b.lForearm.rotation.set(-1.3 * tuck, 0, -0.2);
-        b.rUpperArm.rotation.set(-1.1 * tuck, 0, 0.35);
-        b.rForearm.rotation.set(-1.3 * tuck, 0, 0.2);
+        luaRx = -1.05 * tuck; luaRz = -0.35; lfaRx = -1.25 * tuck;
+        ruaRx = -1.05 * tuck; ruaRz =  0.35; rfaRx = -1.25 * tuck;
+        poseSpeed = 28;
+        // Нормалізуємо кут обертання після завершення сальто, щоб не крутився назад!
+        if (rollTimer <= dt * 1.1) {
+          b.hips.rotation.x = b.hips.rotation.x % (Math.PI * 2);
+          if (b.hips.rotation.x > Math.PI) b.hips.rotation.x -= Math.PI * 2;
+        }
       } else if (!grounded) {
-        // --- СТРИБОК / ПОЛІТ (атлетичне групування в повітрі) ---
+        // --- СТРИБОК / ПОЛІТ (живе групування з відтягнутими носками) ---
         const rise = Math.max(-1, Math.min(1, vy / 9.5));
-        b.hips.position.set(0, 1.24, 0);
-        b.hips.rotation.set(-rise * 0.14, 0, -bankAngle * 0.7);
+        hipY = 1.15;
+        hipRx = -rise * 0.14;
+        hipRz = -bankAngle * 0.65;
 
-        b.spine.rotation.set(0.24 - rise * 0.12, 0, 0);
-        b.chest.rotation.set(0.12, 0, 0);
-        b.head.rotation.set(-0.14 + rise * 0.1, 0, 0);
+        spRx = 0.22 - rise * 0.12;
+        chRx = 0.10;
+        hdRx = -0.14 + rise * 0.10;
 
-        // Одна нога підігнута вище, інша нижче — живий силует стрибка!
-        b.lThigh.rotation.set(-0.92 - rise * 0.25, 0, 0);
-        b.lShin.rotation.set(1.38 + rise * 0.22, 0, 0);
-        b.rThigh.rotation.set(-0.32 + rise * 0.15, 0, 0);
-        b.rShin.rotation.set(0.85, 0, 0);
+        ltRx = -0.92 - rise * 0.24; lsRx = 1.38 + rise * 0.20; lfRx = 0.38;
+        rtRx = -0.32 + rise * 0.15; rsRx = 0.88;               rfRx = 0.32;
 
-        b.lUpperArm.rotation.set(-0.55 - rise * 0.45, 0, -0.25);
-        b.lForearm.rotation.set(-0.95, 0, -0.15);
-        b.rUpperArm.rotation.set(-0.45 - rise * 0.45, 0, 0.25);
-        b.rForearm.rotation.set(-0.9, 0.1, 0.15);
+        luaRx = -0.52 - rise * 0.45; luaRz = -0.28; lfaRx = -0.92;
+        ruaRx = -0.45 - rise * 0.45; ruaRz =  0.28; rfaRx = -0.88;
+        poseSpeed = 14;
       } else {
-        // --- СПОКІЙ, БІГ, СПРИНТ + ПРИСІДАННЯ ПРИ ПРИЗЕМЛЕННІ ---
-        const squat = landImpact * 0.32;
-        const idleBreath = Math.sin(t * 2.5) * 0.022 * Math.max(0, 1 - w);
-        const runBounce = bounce * (0.095 + sprintK * 0.045) * Math.min(1.2, w);
-        const crouch = -0.07 * w - 0.10 * sprintK - squat;
+        // --- СПОКІЙ (живий перенос ваги + дихання), БІГ, СПРИНТ + ПОСАДКА ---
+        const squat = landImpact * 0.30;
+        const idleK = Math.max(0, 1 - w * 1.4);
+        const sway = Math.sin(t * 1.45) * idleK;
+        const breath = Math.sin(t * 2.5) * idleK;
 
-        // Зсув ваги з ноги на ногу + вертикальна пружність
-        b.hips.position.set(c * 0.055 * Math.min(1, w), 1.22 + crouch + runBounce + idleBreath, 0);
-        b.hips.rotation.set(0.06 * w + squat * 0.4, s * 0.22 * Math.min(1.25, w), c * 0.08 * Math.min(1, w) - bankAngle);
+        const runBounce = bounce * (0.095 + sprintK * 0.045) * Math.min(1.25, w);
+        const crouch = -0.06 * w - 0.09 * sprintK - squat;
 
-        // Потужні біомеханічні кроки: високий винос коліна + поштовх назад
-        const strideAmp = 0.88 * Math.min(1.32, w);
-        const lDrive = -s * strideAmp;
-        const rDrive =  s * strideAmp;
-        // Згинання колін: різкий підйом п'яти на замаху + м'яке гасіння на опорі + присідання при посадці
-        const lKnee = Math.max(0,  c * 1.28 * Math.min(1.25, w)) + Math.max(0, -s) * 0.24 * w + 0.12 + squat * 2.1;
-        const rKnee = Math.max(0, -c * 1.28 * Math.min(1.25, w)) + Math.max(0,  s) * 0.24 * w + 0.12 + squat * 2.1;
+        hipX = c * 0.055 * Math.min(1, w) + sway * 0.032;
+        hipY = 1.12 + crouch + runBounce + breath * 0.018;
+        hipRx = 0.06 * w + squat * 0.38;
+        hipRy = s * 0.24 * Math.min(1.25, w) + sway * 0.06;
+        hipRz = c * 0.08 * Math.min(1, w) - bankAngle + sway * 0.03;
 
-        b.lThigh.rotation.set(lDrive - squat * 1.15 - 0.08 * w, 0, 0);
-        b.rThigh.rotation.set(rDrive - squat * 1.15 - 0.08 * w, 0, 0);
-        b.lShin.rotation.set(lKnee, 0, 0);
-        b.rShin.rotation.set(rKnee, 0, 0);
+        // 8-фазний живий крок: високий винос стегна, різке згинання коліна, перекат стопи з п'яти на носок!
+        const strideAmp = 0.90 * Math.min(1.32, w);
+        ltRx = -s * strideAmp - squat * 1.12 - 0.06 * w;
+        rtRx =  s * strideAmp - squat * 1.12 - 0.06 * w;
+        lsRx = Math.max(0,  c * 1.32 * Math.min(1.25, w)) + Math.max(0, -s) * 0.22 * w + 0.10 + squat * 2.0;
+        rsRx = Math.max(0, -c * 1.32 * Math.min(1.25, w)) + Math.max(0,  s) * 0.22 * w + 0.10 + squat * 2.0;
 
-        // Протифазне скручування торсу та нахил уперед при спринті
-        const lean = 0.20 * w + 0.26 * sprintK + squat * 0.6;
-        b.spine.rotation.set(lean + Math.sin(t * 2.5) * 0.03, -s * 0.24 * Math.min(1.2, w), -bankAngle * 0.65);
-        b.chest.rotation.set(0.08 * w, -s * 0.20 * Math.min(1.2, w), 0);
-        // Голова стабілізує погляд уперед
-        b.head.rotation.set(-lean * 0.62 + Math.sin(t * 1.8) * 0.03, s * 0.18 * Math.min(1, w), bankAngle * 0.5 + Math.sin(t * 1.3) * 0.03);
+        // Перекат стопи: підйом носка на виносі ноги вперед (-0.24), поштовх носком позаду (+0.45)
+        lfRx = (s > 0 ? -s * 0.26 : -s * 0.45) * Math.min(1.2, w) - squat * 0.65;
+        rfRx = (s < 0 ?  s * 0.26 :  s * 0.45) * Math.min(1.2, w) - squat * 0.65;
 
-        // Енергійна робота рук у бігу (протилежно ногам, лікті гнуться на замаху вперед)
-        const armSwing = 0.85 * Math.min(1.3, w);
+        // Вільні плечі + протифазне скручування торсу + інерція голови/капелюха
+        const lean = 0.18 * w + 0.25 * sprintK + squat * 0.55;
+        spRx = lean + breath * 0.03;
+        spRy = -s * 0.26 * Math.min(1.2, w) - sway * 0.05;
+        spRz = -bankAngle * 0.6;
+
+        chRx = 0.07 * w + breath * 0.025;
+        chRy = -s * 0.22 * Math.min(1.2, w);
+
+        hdRx = -lean * 0.58 - breath * 0.02;
+        hdRy = s * 0.20 * Math.min(1, w) + sway * 0.08;
+        hdRz = bankAngle * 0.45 + Math.sin(t * 1.1) * 0.03 * idleK;
+
+        // Розмашистий живий хід рук (плечі тепер повністю вільні!)
+        const armSwing = 0.86 * Math.min(1.3, w);
         const lArmF = s * armSwing;
         const rArmF = -s * armSwing;
 
-        b.lUpperArm.rotation.set(0.14 + lArmF + sprintK * 0.15, 0, -0.46 + Math.min(0.15, w * 0.08));
-        b.lForearm.rotation.set(-0.42 - Math.max(0, -lArmF) * 0.75 - 0.32 * w, 0, -0.14);
+        luaRx = 0.08 + lArmF + sprintK * 0.14;
+        luaRz = -0.52 + Math.min(0.14, w * 0.08) + breath * 0.025;
+        lfaRx = -0.34 - Math.max(0, -lArmF) * 0.78 - 0.30 * w;
 
-        b.rUpperArm.rotation.set(-0.08 + rArmF + sprintK * 0.15, 0, 0.46 - Math.min(0.15, w * 0.08));
-        b.rForearm.rotation.set(-0.40 - Math.max(0, -rArmF) * 0.75 - 0.30 * w, 0.1, 0.14);
+        ruaRx = -0.04 + rArmF + sprintK * 0.14;
+        ruaRz = 0.52 - Math.min(0.14, w * 0.08) - breath * 0.025;
+        rfaRx = -0.34 - Math.max(0, -rArmF) * 0.78 - 0.28 * w;
+        poseSpeed = 16;
       }
 
       // === 4. Бойові удари Іайдо (клинок і дуга з'являються ЛИШЕ під час атаки!) ===
       if (slashTimer > 0) {
         slashTimer = Math.max(0, slashTimer - dt);
         const rawP = 1 - slashTimer / slashDuration;
-        // Різкий «хльосткий» удар: швидкий замах -> блискавичний розріз -> фіксація
         const p = easeOutCubic(rawP);
         const swing = Math.sin(rawP * Math.PI);
+        poseSpeed = 30; // гостра, блискавична реакція на удар!
 
         if (comboStep === 0) {
-          // Удар 1: глибокий скручений горизонтально-діагональний розріз справа-наліво
-          b.spine.rotation.x += 0.16 * swing;
-          b.chest.rotation.y = -0.95 + p * 1.95;
-          b.lUpperArm.rotation.set(0.55, 0, -0.32);
-          b.rUpperArm.rotation.set(-0.95 + p * 1.35, -1.05 + p * 2.35, 0.88);
-          b.rForearm.rotation.set(-0.22, 0.12, 0.14);
+          spRx += 0.16 * swing;
+          chRy = -0.95 + p * 1.95;
+          luaRx = 0.55; luaRz = -0.36;
+          ruaRx = -0.95 + p * 1.35; ruaRy = -1.05 + p * 2.35; ruaRz = 0.88;
+          rfaRx = -0.22; rfaRy = 0.12; rfaRz = 0.14;
           activeRig.slashTrail.rotation.set(Math.PI / 2 - 0.24, 0, -0.6 + p * 1.7);
         } else if (comboStep === 1) {
-          // Удар 2: висхідний зворотний розріз зліва-направо з розворотом плечей
-          b.spine.rotation.x += 0.12 * swing;
-          b.chest.rotation.y = 0.95 - p * 1.95;
-          b.lUpperArm.rotation.set(-0.45, 0, -0.25);
-          b.rUpperArm.rotation.set(0.35 - p * 1.55, 1.2 - p * 2.45, 0.72);
-          b.rForearm.rotation.set(-0.30, 0.12, 0.14);
+          spRx += 0.12 * swing;
+          chRy = 0.95 - p * 1.95;
+          luaRx = -0.45; luaRz = -0.28;
+          ruaRx = 0.35 - p * 1.55; ruaRy = 1.2 - p * 2.45; ruaRz = 0.72;
+          rfaRx = -0.30; rfaRy = 0.12; rfaRz = 0.14;
           activeRig.slashTrail.rotation.set(Math.PI / 2 + 0.32, 0, 1.3 - p * 2.0);
         } else {
-          // Удар 3 (або удар у повітрі): дворучний/вертикальний рублячий розріз зверху-вниз!
           const pBack = easeInOutBack(rawP);
-          b.spine.rotation.x = -0.32 + p * 0.85;
-          b.chest.rotation.y = (1 - p) * 0.55;
-          b.lUpperArm.rotation.set(-1.6 + p * 2.1, 0.35, -0.3);
-          b.rUpperArm.rotation.set(-2.5 + pBack * 3.05, 0, 0.22);
-          b.rForearm.rotation.set(-0.18, 0.12, 0.14);
+          spRx = -0.30 + p * 0.82;
+          chRy = (1 - p) * 0.55;
+          luaRx = -1.55 + p * 2.05; luaRy = 0.35; luaRz = -0.32;
+          ruaRx = -2.45 + pBack * 3.0; ruaRy = 0; ruaRz = 0.24;
+          rfaRx = -0.18; rfaRy = 0.12; rfaRz = 0.14;
           activeRig.slashTrail.rotation.set(0.08, Math.PI / 2, -0.9 + p * 1.8);
         }
 
@@ -492,6 +522,29 @@ export function createRoninController(scene, onNotify) {
         activeRig.trailMat.opacity = 0;
         if (activeRig.bladeMat) activeRig.bladeMat.emissiveIntensity = 0;
       }
+
+      // Застосовуємо плавну пружинну інтерполяцію до всіх 14 кісток (голова має легшу інерцію!)
+      b.hips.position.x = damp(b.hips.position.x, hipX, poseSpeed, dt);
+      b.hips.position.y = damp(b.hips.position.y, hipY, poseSpeed, dt);
+      b.hips.position.z = damp(b.hips.position.z, hipZ, poseSpeed, dt);
+      if (rollTimer > 0) {
+        b.hips.rotation.set(hipRx, hipRy, hipRz);
+      } else {
+        dampBone(b.hips, hipRx, hipRy, hipRz, poseSpeed, dt);
+      }
+      dampBone(b.spine,     spRx,  spRy,  spRz,  poseSpeed * 0.9, dt);
+      dampBone(b.chest,     chRx,  chRy,  chRz,  poseSpeed * 0.9, dt);
+      dampBone(b.head,      hdRx,  hdRy,  hdRz,  poseSpeed * 0.55, dt); // природна інерція капелюха!
+      dampBone(b.lUpperArm, luaRx, luaRy, luaRz, poseSpeed, dt);
+      dampBone(b.lForearm,  lfaRx, lfaRy, lfaRz, poseSpeed, dt);
+      dampBone(b.rUpperArm, ruaRx, ruaRy, ruaRz, poseSpeed, dt);
+      dampBone(b.rForearm,  rfaRx, rfaRy, rfaRz, poseSpeed, dt);
+      dampBone(b.lThigh,    ltRx,  0,     0,     poseSpeed * 1.15, dt);
+      dampBone(b.lShin,     lsRx,  0,     0,     poseSpeed * 1.15, dt);
+      dampBone(b.lFoot,     lfRx,  0,     0,     poseSpeed * 1.2, dt);
+      dampBone(b.rThigh,    rtRx,  0,     0,     poseSpeed * 1.15, dt);
+      dampBone(b.rShin,     rsRx,  0,     0,     poseSpeed * 1.15, dt);
+      dampBone(b.rFoot,     rfRx,  0,     0,     poseSpeed * 1.2, dt);
     }
 
     if (activeMixer) activeMixer.update(dt);

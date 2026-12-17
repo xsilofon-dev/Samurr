@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { createAsciiPostPass } from './shaders/asciiShader.js?v=6';
-import { buildCathedralWorld } from './world/cathedralScene.js?v=6';
-import { createRoninController } from './entities/ronin.js?v=6';
+import { createAsciiPostPass } from './shaders/asciiShader.js?v=7';
+import { buildCathedralWorld } from './world/cathedralScene.js?v=7';
+import { createRoninController } from './entities/ronin.js?v=7';
 
 const viewport = document.getElementById('viewport');
 const canvas = document.getElementById('webgl-canvas');

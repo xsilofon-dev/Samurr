@@ -1,9 +1,8 @@
 import * as THREE from 'three';
 
 /**
- * Автоматичний 12-кістковий гуманоїдний ригінг для симетричних 3D-мешів в A-позі.
- * Перетворює статичну 3D-скульптуру (наприклад, із Hunyuan3D) на живий THREE.SkinnedMesh
- * із плавними капсульними вагами вершин — без сторонніх сервісів.
+ * Точний 14-кістковий гуманоїдний авто-ригінг (включно зі стопами lFoot / rFoot),
+ * відкалібрований за реальними анатомічними зрізами ronin_3d_opt.glb (висота 0..2.60 м).
  */
 
 function smoothstep(edge0, edge1, x) {
@@ -39,23 +38,27 @@ export function buildAutoRiggedSkinnedMesh(sourceGeometry, material) {
   if (!geo.attributes.normal) geo.computeVertexNormals();
   geo.computeBoundingBox();
 
-  // 2. Будуємо 12-кісткову ієрархію скелета (у координатах нормалізованого меша 0..2.60)
-  const hips = new THREE.Bone();      hips.name = 'hips';       hips.position.set(0, 1.22, 0);
-  const spine = new THREE.Bone();     spine.name = 'spine';     spine.position.set(0, 0.34, 0);
-  const chest = new THREE.Bone();     chest.name = 'chest';     chest.position.set(0, 0.32, 0);
-  const head = new THREE.Bone();      head.name = 'head';       head.position.set(0, 0.24, 0);
+  // 2. Точна 14-кісткова ієрархія (виміряно по зрізах ronin_3d_opt.glb!)
+  //    Таз: y=1.12, шия: y=2.22, плечі: ±0.32 y=1.92, лікті: ±0.54 y=1.62, кисті: ±0.76 y=1.24
+  //    Стегна: ±0.22 y=1.06, коліна: ±0.23 y=0.60, щиколотки/стопи: ±0.26 y=0.14
+  const hips  = new THREE.Bone(); hips.name  = 'hips';  hips.position.set(0, 1.12, 0.02);
+  const spine = new THREE.Bone(); spine.name = 'spine'; spine.position.set(0, 0.36, 0);      // y=1.48
+  const chest = new THREE.Bone(); chest.name = 'chest'; chest.position.set(0, 0.42, 0.01);   // y=1.90
+  const head  = new THREE.Bone(); head.name  = 'head';  head.position.set(0, 0.32, 0.01);    // y=2.22 (реальна шия!)
 
-  const lUpperArm = new THREE.Bone(); lUpperArm.name = 'lUpperArm'; lUpperArm.position.set(0.25, 0.02, 0);
-  const lForearm = new THREE.Bone();  lForearm.name = 'lForearm';   lForearm.position.set(0.26, -0.26, 0);
+  const lUpperArm = new THREE.Bone(); lUpperArm.name = 'lUpperArm'; lUpperArm.position.set( 0.32,  0.02, 0.02); // ( 0.32, 1.92, 0.04)
+  const lForearm  = new THREE.Bone(); lForearm.name  = 'lForearm';  lForearm.position.set( 0.22, -0.30, 0.04);  // ( 0.54, 1.62, 0.08)
 
-  const rUpperArm = new THREE.Bone(); rUpperArm.name = 'rUpperArm'; rUpperArm.position.set(-0.25, 0.02, 0);
-  const rForearm = new THREE.Bone();  rForearm.name = 'rForearm';   rForearm.position.set(-0.26, -0.26, 0);
+  const rUpperArm = new THREE.Bone(); rUpperArm.name = 'rUpperArm'; rUpperArm.position.set(-0.32,  0.02, 0.02); // (-0.32, 1.92, 0.04)
+  const rForearm  = new THREE.Bone(); rForearm.name  = 'rForearm';  rForearm.position.set(-0.22, -0.30, 0.04);  // (-0.54, 1.62, 0.08)
 
-  const lThigh = new THREE.Bone();    lThigh.name = 'lThigh';   lThigh.position.set(0.16, -0.06, 0);
-  const lShin = new THREE.Bone();     lShin.name = 'lShin';     lShin.position.set(0, -0.52, 0);
+  const lThigh = new THREE.Bone(); lThigh.name = 'lThigh'; lThigh.position.set( 0.22, -0.06, 0);    // ( 0.22, 1.06, 0.02)
+  const lShin  = new THREE.Bone(); lShin.name  = 'lShin';  lShin.position.set(  0.01, -0.46, 0);    // ( 0.23, 0.60, 0.02)
+  const lFoot  = new THREE.Bone(); lFoot.name  = 'lFoot';  lFoot.position.set(  0.03, -0.46, 0.03); // ( 0.26, 0.14, 0.05)
 
-  const rThigh = new THREE.Bone();    rThigh.name = 'rThigh';   rThigh.position.set(-0.16, -0.06, 0);
-  const rShin = new THREE.Bone();     rShin.name = 'rShin';     rShin.position.set(0, -0.52, 0);
+  const rThigh = new THREE.Bone(); rThigh.name = 'rThigh'; rThigh.position.set(-0.22, -0.06, 0);    // (-0.22, 1.06, 0.02)
+  const rShin  = new THREE.Bone(); rShin.name  = 'rShin';  rShin.position.set( -0.01, -0.46, 0);    // (-0.23, 0.60, 0.02)
+  const rFoot  = new THREE.Bone(); rFoot.name  = 'rFoot';  rFoot.position.set( -0.03, -0.46, 0.03); // (-0.26, 0.14, 0.05)
 
   hips.add(spine);
   spine.add(chest);
@@ -64,7 +67,9 @@ export function buildAutoRiggedSkinnedMesh(sourceGeometry, material) {
   rUpperArm.add(rForearm);
   hips.add(lThigh, rThigh);
   lThigh.add(lShin);
+  lShin.add(lFoot);
   rThigh.add(rShin);
+  rShin.add(rFoot);
 
   const boneList = [
     hips,       // 0
@@ -77,27 +82,31 @@ export function buildAutoRiggedSkinnedMesh(sourceGeometry, material) {
     rForearm,   // 7
     lThigh,     // 8
     lShin,      // 9
-    rThigh,     // 10
-    rShin,      // 11
+    lFoot,      // 10
+    rThigh,     // 11
+    rShin,      // 12
+    rFoot,      // 13
   ];
 
-  // Капсульні відрізки кожної кістки в позі спокою (світові координати A -> B) + радіус плавності sigma
+  // Капсульні відрізки кожної кістки у світових координатах нормалізованого меша + радіус sigma
   const segments = [
-    [0.00, 1.15, 0,  0.00, 1.44, 0, 0.24], // 0: hips
-    [0.00, 1.44, 0,  0.00, 1.76, 0, 0.24], // 1: spine
-    [0.00, 1.76, 0,  0.00, 2.04, 0, 0.25], // 2: chest
-    [0.00, 2.08, 0,  0.00, 2.58, 0, 0.34], // 3: head + kasa hat
-    [0.24, 1.90, 0,  0.51, 1.64, 0, 0.16], // 4: lUpperArm
-    [0.51, 1.64, 0,  0.76, 1.32, 0, 0.16], // 5: lForearm
-    [-0.24, 1.90, 0, -0.51, 1.64, 0, 0.16],// 6: rUpperArm
-    [-0.51, 1.64, 0, -0.76, 1.32, 0, 0.16],// 7: rForearm
-    [0.16, 1.14, 0,  0.16, 0.64, 0, 0.19], // 8: lThigh
-    [0.16, 0.64, 0,  0.16, 0.02, 0, 0.18], // 9: lShin
-    [-0.16, 1.14, 0, -0.16, 0.64, 0, 0.19],// 10: rThigh
-    [-0.16, 0.64, 0, -0.16, 0.02, 0, 0.18],// 11: rShin
+    [ 0.00, 1.06, 0.02,   0.00, 1.44, 0.02, 0.24], // 0: hips
+    [ 0.00, 1.44, 0.02,   0.00, 1.82, 0.03, 0.24], // 1: spine
+    [ 0.00, 1.82, 0.03,   0.00, 2.16, 0.03, 0.25], // 2: chest (плечі вільні від голови!)
+    [ 0.00, 2.24, 0.03,   0.00, 2.58, 0.03, 0.34], // 3: head + kasa hat
+    [ 0.32, 1.92, 0.04,   0.54, 1.62, 0.08, 0.16], // 4: lUpperArm
+    [ 0.54, 1.62, 0.08,   0.77, 1.22, 0.16, 0.17], // 5: lForearm + кисть (до y=1.15!)
+    [-0.32, 1.92, 0.04,  -0.54, 1.62, 0.08, 0.16], // 6: rUpperArm
+    [-0.54, 1.62, 0.08,  -0.77, 1.22, 0.16, 0.17], // 7: rForearm + кисть (до y=1.15!)
+    [ 0.22, 1.04, 0.02,   0.23, 0.60, 0.02, 0.17], // 8: lThigh
+    [ 0.23, 0.60, 0.02,   0.26, 0.16, 0.04, 0.15], // 9: lShin
+    [ 0.26, 0.12, 0.04,   0.28, 0.03, 0.28, 0.12], // 10: lFoot
+    [-0.22, 1.04, 0.02,  -0.23, 0.60, 0.02, 0.17], // 11: rThigh
+    [-0.23, 0.60, 0.02,  -0.26, 0.16, 0.04, 0.15], // 12: rShin
+    [-0.26, 0.12, 0.04,  -0.28, 0.03, 0.28, 0.12], // 13: rFoot
   ];
 
-  // 3. Розрахунок плавних ваг вершин (skinIndex + skinWeight, 4 кістки на вершину)
+  // 3. Розрахунок чистих анатомічних ваг (жодного склеювання стегон чи заморожування плечей!)
   const posAttr = geo.attributes.position;
   const count = posAttr.count;
   const skinIndices = new Uint16Array(count * 4);
@@ -109,47 +118,73 @@ export function buildAutoRiggedSkinnedMesh(sourceGeometry, material) {
     const y = posAttr.getY(i);
     const z = posAttr.getZ(i);
 
-    // Занулюємо ваги й застосовуємо ПЛАВНІ (smoothstep) анатомічні маски — без різких заломів на плащі!
     tmpW.fill(0);
 
-    // Плавні маски по зонах тіла (0..1)
-    const headMask  = smoothstep(1.98, 2.16, y);
-    const bodyBelow = 1.0 - headMask;
-    const armYMask  = smoothstep(1.26, 1.48, y) * (1.0 - smoothstep(2.00, 2.12, y));
-    const lArmMask  = armYMask * smoothstep(0.18, 0.36, x);
-    const rArmMask  = armYMask * smoothstep(0.18, 0.36, -x);
-    const torsoOnly = 1.0 - Math.max(lArmMask, rArmMask) * 0.92;
-    const legYMask  = 1.0 - smoothstep(1.06, 1.28, y);
-    const lLegMask  = legYMask * smoothstep(-0.07, 0.08, x);
-    const rLegMask  = legYMask * smoothstep(-0.07, 0.08, -x);
+    // 1) Піхви на поясі (виступають по Z > 0.34 або Z < -0.34 на рівні талії) — чітко на hips!
+    const isScabbard = (y > 1.08 && y < 1.65 && Math.abs(x) < 0.44 && Math.abs(z) > 0.34);
+    if (isScabbard) {
+      tmpW[0] = 1.0;
+    } else {
+      // 2) Плавні анатомічні маски по зонах
+      const headMask   = smoothstep(2.18, 2.30, y);
+      const bodyBelow  = 1.0 - headMask;
 
-    for (let b = 0; b < boneList.length; b++) {
-      let mask = 1.0;
-      if (b === 3) {
-        mask = smoothstep(1.92, 2.08, y);
-      } else if (b === 0 || b === 1 || b === 2) {
-        mask = bodyBelow * torsoOnly;
-      } else if (b === 4 || b === 5) {
-        mask = lArmMask;
-      } else if (b === 6 || b === 7) {
-        mask = rArmMask;
-      } else if (b === 8 || b === 9) {
-        mask = lLegMask;
-      } else if (b === 10 || b === 11) {
-        mask = rLegMask;
+      // Руки: починаються від x=±0.26 і опускаються разом із кистями до y=1.10 (далі від тулуба по X!)
+      const armReachX  = smoothstep(0.24, 0.44, Math.abs(x));
+      const armReachY  = smoothstep(1.08, 1.24, y) * (1.0 - smoothstep(2.04, 2.18, y));
+      const lArmMask   = (x > 0 ? armReachX : 0) * armReachY;
+      const rArmMask   = (x < 0 ? armReachX : 0) * armReachY;
+
+      // Торс (hips / spine / chest) НЕ тече нижче y=0.72, щоб стегна вільно крокували!
+      const torsoOnly  = 1.0 - Math.max(lArmMask, rArmMask) * 0.94;
+      const hipsLow    = smoothstep(0.72, 1.04, y);
+      const upperTorso = smoothstep(1.18, 1.44, y);
+
+      // Ноги + стопи: вільний крок нижче y=1.16, без перетікання між лівою і правою ногою
+      const legYMask   = 1.0 - smoothstep(1.02, 1.22, y);
+      const lLegMask   = legYMask * smoothstep(-0.04, 0.06, x);
+      const rLegMask   = legYMask * smoothstep(-0.04, 0.06, -x);
+      const footMask   = 1.0 - smoothstep(0.11, 0.22, y);
+      const shinMask   = smoothstep(0.08, 0.19, y);
+
+      for (let b = 0; b < boneList.length; b++) {
+        let mask = 1.0;
+        if (b === 3) {
+          mask = smoothstep(2.14, 2.26, y);
+        } else if (b === 0) {
+          mask = bodyBelow * torsoOnly * hipsLow;
+        } else if (b === 1 || b === 2) {
+          mask = bodyBelow * torsoOnly * upperTorso;
+        } else if (b === 4 || b === 5) {
+          mask = lArmMask;
+        } else if (b === 6 || b === 7) {
+          mask = rArmMask;
+        } else if (b === 8) {
+          mask = lLegMask * smoothstep(0.45, 0.68, y);
+        } else if (b === 9) {
+          mask = lLegMask * shinMask * (1.0 - smoothstep(0.68, 0.92, y));
+        } else if (b === 10) {
+          mask = lLegMask * footMask;
+        } else if (b === 11) {
+          mask = rLegMask * smoothstep(0.45, 0.68, y);
+        } else if (b === 12) {
+          mask = rLegMask * shinMask * (1.0 - smoothstep(0.68, 0.92, y));
+        } else if (b === 13) {
+          mask = rLegMask * footMask;
+        }
+
+        if (mask <= 1e-4) continue;
+        const s = segments[b];
+        const d2 = distToSegmentSq(x, y, z, s[0], s[1], s[2], s[3], s[4], s[5]);
+        const invSig = 1.0 / (s[6] * s[6]);
+        tmpW[b] = mask * Math.exp(-d2 * invSig * 1.45);
       }
-      if (mask <= 1e-4) continue;
 
-      const s = segments[b];
-      const d2 = distToSegmentSq(x, y, z, s[0], s[1], s[2], s[3], s[4], s[5]);
-      const invSig = 1.0 / (s[6] * s[6]);
-      tmpW[b] = mask * Math.exp(-d2 * invSig * 1.35);
-    }
-
-    // Жорсткіший фікс конуса капелюха (каса), щоб не деформувався
-    if (headMask > 0.99) {
-      tmpW.fill(0);
-      tmpW[3] = 1.0;
+      // Жорсткий фікс конуса капелюха-каси вище 2.30 (шия вже на 2.22!)
+      if (headMask > 0.99) {
+        tmpW.fill(0);
+        tmpW[3] = 1.0;
+      }
     }
 
     // Вибираємо топ-4 кістки з найбільшою вагою
@@ -192,10 +227,10 @@ export function buildAutoRiggedSkinnedMesh(sourceGeometry, material) {
   const skeleton = new THREE.Skeleton(boneList);
   skinned.bind(skeleton);
 
-  // 5. Прикріплюємо 3D-катану (схована в піхвах у спокої -> з'являється в руці ЛИШЕ під час удару/комбо!)
+  // 5. Катана Іайдо (схована в піхвах у спокої -> з'являється в правій кисті ЛИШЕ при атаці!)
   const katanaGroup = new THREE.Group();
-  katanaGroup.position.set(-0.24, -0.30, 0.05);
-  katanaGroup.rotation.set(1.45, 0.05, -0.22);
+  katanaGroup.position.set(-0.22, -0.34, 0.08);
+  katanaGroup.rotation.set(1.42, 0.05, -0.22);
   katanaGroup.visible = false;
 
   const hilt = new THREE.Mesh(
@@ -218,14 +253,10 @@ export function buildAutoRiggedSkinnedMesh(sourceGeometry, material) {
     metalness: 0.88,
     roughness: 0.24,
   });
-  const blade = new THREE.Mesh(
-    new THREE.BoxGeometry(0.026, 1.32, 0.062),
-    bladeMat
-  );
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.026, 1.32, 0.062), bladeMat);
   blade.position.y = 0.85;
   katanaGroup.add(blade);
 
-  // Тонка енергетична дуга удару (з'являється ЛИШЕ в момент помаху катаною!)
   const trailMat = new THREE.MeshBasicMaterial({
     color: 0xffa630,
     transparent: true,
@@ -246,8 +277,8 @@ export function buildAutoRiggedSkinnedMesh(sourceGeometry, material) {
     hips, spine, chest, head,
     lUpperArm, lForearm,
     rUpperArm, rForearm,
-    lThigh, lShin,
-    rThigh, rShin,
+    lThigh, lShin, lFoot,
+    rThigh, rShin, rFoot,
   };
 
   return { skinned, bones, katanaGroup, bladeMat, slashTrail, trailMat };
