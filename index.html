@@ -51,7 +51,8 @@
       background: rgba(245, 158, 11, 0.16); border: 1px solid var(--amber); color: var(--amber-soft);
     }
 
-    .toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; overflow-x: auto; }
+    .toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+    .toolbar::-webkit-scrollbar { display: none; }
 
     .btn {
       background: rgba(24, 27, 38, 0.9); color: var(--text);
@@ -247,12 +248,16 @@
     .t-ico { font-size: 22px; line-height: 1; }
     .t-lbl { font-size: 9px; letter-spacing: 0.4px; }
 
-    @media (max-width: 680px) {
+    @media (max-width: 860px) {
+      .tag { display: none; }
       .title span { display: none; }
+    }
+
+    @media (max-width: 680px) {
       .lab-panel { width: 245px; }
       .dm-grid { grid-template-columns: 1fr; }
-      .joy-zone { left: 16px; bottom: 18px; width: 122px; height: 122px; }
-      .touch-actions { right: 14px; bottom: 16px; width: 182px; height: 174px; }
+      .joy-zone { left: 18px; bottom: 34px; width: 122px; height: 122px; }
+      .touch-actions { right: 14px; bottom: 20px; width: 182px; height: 174px; }
     }
   </style>
 </head>
