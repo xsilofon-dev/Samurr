@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { createAsciiPostPass } from './shaders/asciiShader.js?v=5';
-import { buildCathedralWorld } from './world/cathedralScene.js?v=5';
-import { createRoninController } from './entities/ronin.js?v=5';
+import { createAsciiPostPass } from './shaders/asciiShader.js?v=6';
+import { buildCathedralWorld } from './world/cathedralScene.js?v=6';
+import { createRoninController } from './entities/ronin.js?v=6';
 
 const viewport = document.getElementById('viewport');
 const canvas = document.getElementById('webgl-canvas');
@@ -73,7 +73,8 @@ let targetCamYaw = camYaw, targetCamPitch = camPitch, targetCamDist = camDist;
 
 window.addEventListener('keydown', (e) => {
   keys[e.code] = true;
-  if (e.code === 'Space') { e.preventDefault(); ronin.triggerSlash(); }
+  if (e.code === 'Space') { e.preventDefault(); ronin.triggerJump(); }
+  if (e.code === 'KeyF' || e.code === 'KeyJ') { ronin.triggerSlash(); }
   if (e.code === 'KeyE' || e.code === 'ControlLeft') { ronin.triggerDash(camYaw, keys); }
 });
 window.addEventListener('keyup', (e) => { keys[e.code] = false; });
@@ -181,6 +182,7 @@ viewport.addEventListener('drop', (e) => {
 // 4. Головний цикл (3 GPU-проходи: 3D-сцена -> 3D-нормалі героя -> Dual-Res ASCII)
 handleResize();
 let prevTs = 0, fpsFrames = 0, fpsAccum = 0;
+const smoothLookTarget = new THREE.Vector3(0, 1.35, 0);
 
 function renderHeroNormalMask() {
   const prevBg = scene.background;
@@ -229,20 +231,32 @@ function animate(ts) {
     fpsFrames = 0; fpsAccum = 0;
   }
 
-  const isSlashing = ronin.update(t, dt, keys, camYaw);
-  updateWorld(t, dt, ronin.root.position, isSlashing);
+  const state = ronin.update(t, dt, keys, camYaw);
+  updateWorld(t, dt, ronin.root.position, state.isSlashing);
 
   camYaw += (targetCamYaw - camYaw) * Math.min(1, dt * 8);
   camPitch += (targetCamPitch - camPitch) * Math.min(1, dt * 8);
   camDist += (targetCamDist - camDist) * Math.min(1, dt * 8);
 
-  const lookTarget = new THREE.Vector3(ronin.root.position.x, 1.35, ronin.root.position.z - (camDist > 11 ? 2.2 : 0));
+  // Пружинна камера з плавним відставанням + мікротряска при ударі/приземленні
+  const desiredLookX = ronin.root.position.x;
+  const desiredLookY = 1.32 + ronin.root.position.y * 0.65;
+  const desiredLookZ = ronin.root.position.z - (camDist > 11 ? 2.2 : 0);
+  const camLerp = Math.min(1, dt * 9.5);
+  smoothLookTarget.x += (desiredLookX - smoothLookTarget.x) * camLerp;
+  smoothLookTarget.y += (desiredLookY - smoothLookTarget.y) * camLerp;
+  smoothLookTarget.z += (desiredLookZ - smoothLookTarget.z) * camLerp;
+
+  const sx = state.shake > 0 ? (Math.random() - 0.5) * state.shake * 0.35 : 0;
+  const sy = state.shake > 0 ? (Math.random() - 0.5) * state.shake * 0.35 : 0;
+  const dynDist = camDist + state.speedRatio * 0.55;
+
   camera.position.set(
-    lookTarget.x + Math.sin(camYaw) * Math.cos(camPitch) * camDist,
-    lookTarget.y + Math.sin(camPitch) * camDist,
-    lookTarget.z + Math.cos(camYaw) * Math.cos(camPitch) * camDist
+    smoothLookTarget.x + Math.sin(camYaw) * Math.cos(camPitch) * dynDist + sx,
+    smoothLookTarget.y + Math.sin(camPitch) * dynDist + sy,
+    smoothLookTarget.z + Math.cos(camYaw) * Math.cos(camPitch) * dynDist
   );
-  camera.lookAt(lookTarget);
+  camera.lookAt(smoothLookTarget);
 
   // Прохід 1: Повна 3D-сцена у sceneRT
   renderer.setRenderTarget(sceneRT);

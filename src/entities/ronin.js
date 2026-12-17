@@ -1,28 +1,101 @@
 import * as THREE from 'three';
 import { GLTFLoader } from '../../vendor/GLTFLoader.js';
-import { buildAutoRiggedSkinnedMesh } from './autoRig.js?v=5';
+import { buildAutoRiggedSkinnedMesh } from './autoRig.js?v=6';
+
+function easeOutCubic(x) {
+  return 1 - Math.pow(1 - x, 3);
+}
+function easeInOutBack(x) {
+  const c1 = 1.4;
+  return x < 0.5
+    ? (Math.pow(2 * x, 2) * ((c1 + 1) * 2 * x - c1)) / 2
+    : (Math.pow(2 * x - 2, 2) * ((c1 + 1) * (x * 2 - 2) + c1) + 2) / 2;
+}
 
 export function createRoninController(scene, onNotify) {
   const root = new THREE.Group();
   scene.add(root);
 
-  let activeRig = null;       // { skinned, bones, katanaGroup, slashTrail, trailMat }
-  let customGlb = null;       // зовнішня модель із вбудованим скелетом
+  let activeRig = null; // { skinned, bones, katanaGroup, bladeMat, slashTrail, trailMat }
+  let customGlb = null;
   let activeMixer = null;
 
-  // Бойовий стан і механіка
-  let speedBlend = 0;         // плавний перехід 0=стійка .. 1=хода .. 1.5=біг
+  // === Фізика переміщення (інерція, стрибок, гравітація, перекат, випади) ===
+  let vx = 0, vz = 0, vy = 0;
+  let posY = 0;
+  let grounded = true;
+  let bankAngle = 0;       // нахил корпусу в поворотах
+  let landImpact = 0;      // присідання при приземленні (0..1)
+  let cameraShake = 0;     // мікротряска камери при ударах/приземленні
+
+  // === Бойові та анімаційні стани ===
+  let speedBlend = 0;      // 0 = спокій, 1 = біг, 1.5 = спринт
   let walkPhase = 0;
-  let comboStep = 0;          // 0, 1, 2 (3-ударне комбо катаною!)
+  let prevStepSign = 1;
+
+  let comboStep = 0;       // 0, 1, 2
   let comboWindow = 0;
   let slashTimer = 0;
-  let slashDuration = 0.38;
-  let dashTimer = 0;
-  let dashCooldown = 0;
-  const dashDir = new THREE.Vector3(0, 0, 1);
+  let slashDuration = 0.36;
+  let airSlashing = false;
+
+  let rollTimer = 0;
+  const rollDuration = 0.48;
+  let rollCooldown = 0;
+  const rollDir = new THREE.Vector3(0, 0, 1);
+
+  // === Легкий пул 3D-пилу/іскор під ногами при кроках, приземленні та перекаті ===
+  const DUST_MAX = 42;
+  const dustParticles = [];
+  const dustGroup = new THREE.Group();
+  scene.add(dustGroup);
+  const dustGeo = new THREE.DodecahedronGeometry(0.11, 0);
+  for (let i = 0; i < DUST_MAX; i++) {
+    const mat = new THREE.MeshBasicMaterial({ color: 0xb8c4d8, transparent: true, opacity: 0, depthWrite: false });
+    const m = new THREE.Mesh(dustGeo, mat);
+    m.visible = false;
+    dustGroup.add(m);
+    dustParticles.push({ mesh: m, mat, life: 0, maxLife: 0.4, vx: 0, vy: 0, vz: 0, scale0: 1 });
+  }
+  let dustCursor = 0;
+
+  function spawnDust(x, y, z, count = 4, spread = 1.1, isAmber = false) {
+    for (let i = 0; i < count; i++) {
+      const p = dustParticles[dustCursor++ % DUST_MAX];
+      const ang = Math.random() * Math.PI * 2;
+      const spd = (0.4 + Math.random() * 0.9) * spread;
+      p.mesh.position.set(x + (Math.random() - 0.5) * 0.25, y + 0.08, z + (Math.random() - 0.5) * 0.25);
+      p.vx = Math.cos(ang) * spd;
+      p.vy = 0.65 + Math.random() * 1.15;
+      p.vz = Math.sin(ang) * spd;
+      p.maxLife = 0.32 + Math.random() * 0.24;
+      p.life = p.maxLife;
+      p.scale0 = 0.65 + Math.random() * 0.75;
+      p.mat.color.setHex(isAmber ? 0xffa030 : 0xa5b4cc);
+      p.mesh.visible = true;
+    }
+  }
+
+  function updateDust(dt) {
+    for (let i = 0; i < DUST_MAX; i++) {
+      const p = dustParticles[i];
+      if (p.life <= 0) continue;
+      p.life -= dt;
+      if (p.life <= 0) {
+        p.mesh.visible = false;
+        continue;
+      }
+      const k = p.life / p.maxLife;
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y += p.vy * dt;
+      p.mesh.position.z += p.vz * dt;
+      p.vy -= 2.2 * dt;
+      p.mesh.scale.setScalar(p.scale0 * (1.4 - k * 0.65));
+      p.mat.opacity = k * 0.55;
+    }
+  }
 
   const gltfLoader = new GLTFLoader();
-
   const sculptMat = new THREE.MeshStandardMaterial({
     color: 0xdbe4f2,
     roughness: 0.52,
@@ -46,7 +119,6 @@ export function createRoninController(scene, onNotify) {
   function mountAutoRiggedGltf(gltf, label, onLoaded) {
     clearHero();
 
-    // Якщо у зовнішнього .glb вже є власна скелетна анімація — використовуємо її
     if (gltf.animations && gltf.animations.length > 0) {
       const model = gltf.scene;
       const box = new THREE.Box3().setFromObject(model);
@@ -64,7 +136,6 @@ export function createRoninController(scene, onNotify) {
       return;
     }
 
-    // Знаходимо головний Mesh і вбудовуємо наш 12-кістковий гуманоїдний скелет!
     let firstMesh = null;
     gltf.scene.traverse((obj) => {
       if (!firstMesh && obj.isMesh && obj.geometry) firstMesh = obj;
@@ -82,14 +153,13 @@ export function createRoninController(scene, onNotify) {
     root.add(activeRig.slashTrail);
 
     onLoaded?.();
-    onNotify(`⚔️ ${label}: вбудовано 12-кістковий скелет + 3-ударне комбо!`);
+    onNotify(`⚔️ ${label}: фізика руху, стрибок, перекат і 3-ударне комбо готові!`);
   }
 
   function loadDefaultRonin() {
-    // Завантажуємо оптимізовану версію (51K полігонів -> 60 FPS!) з резервом на оригінал
     gltfLoader.load(
       './assets/ronin_3d_opt.glb',
-      (gltf) => mountAutoRiggedGltf(gltf, 'Самурай-Ронін (Hunyuan3D + Авто-скелет)'),
+      (gltf) => mountAutoRiggedGltf(gltf, 'Самурай-Ронін'),
       undefined,
       () => {
         gltfLoader.load('./assets/ronin_3d.glb', (gltf) => mountAutoRiggedGltf(gltf, 'Самурай-Ронін'));
@@ -121,16 +191,47 @@ export function createRoninController(scene, onNotify) {
     loadDefaultRonin();
   }
 
-  function triggerSlash() {
-    if (slashTimer > 0.1) return; // невелике вікно буфера комбо
-    comboStep = comboWindow > 0 ? (comboStep + 1) % 3 : 0;
-    slashDuration = comboStep === 2 ? 0.46 : 0.34;
-    slashTimer = slashDuration;
-    comboWindow = 0.85;
+  // === Стрибок (Пробіл) ===
+  function triggerJump() {
+    if (!grounded || rollTimer > 0) return;
+    vy = 10.6;
+    grounded = false;
+    spawnDust(root.position.x, 0, root.position.z, 7, 1.35, false);
   }
 
+  // === 3-ударне комбо катаною + удар у повітрі (ЛКМ / F) ===
+  function triggerSlash() {
+    if (rollTimer > 0.14 || slashTimer > 0.11) return;
+    rollTimer = 0; // можна перервати кінець перекату раптовим ударом!
+
+    if (!grounded) {
+      comboStep = 2;
+      slashDuration = 0.42;
+      slashTimer = slashDuration;
+      comboWindow = 0.85;
+      airSlashing = true;
+      vy = Math.min(vy, -7.5); // різкий удар вниз у повітрі!
+      cameraShake = Math.max(cameraShake, 0.22);
+      return;
+    }
+
+    comboStep = comboWindow > 0 ? (comboStep + 1) % 3 : 0;
+    slashDuration = comboStep === 2 ? 0.44 : 0.34;
+    slashTimer = slashDuration;
+    comboWindow = 0.92;
+    airSlashing = false;
+
+    // Реальний бойовий випад уперед на кожному ударі!
+    const lunge = comboStep === 2 ? 8.2 : 5.4;
+    vx += Math.sin(root.rotation.y) * lunge;
+    vz += Math.cos(root.rotation.y) * lunge;
+    cameraShake = Math.max(cameraShake, comboStep === 2 ? 0.28 : 0.14);
+    spawnDust(root.position.x, 0, root.position.z, 5, 1.2, true);
+  }
+
+  // === Бойовий перекат / ривок самурая (ПКМ / E / Ctrl) ===
   function triggerDash(camYaw, keys) {
-    if (dashCooldown > 0 || dashTimer > 0) return;
+    if (rollCooldown > 0 || rollTimer > 0) return;
     let mx = 0, mz = 0;
     if (keys['KeyW'] || keys['ArrowUp']) mz -= 1;
     if (keys['KeyS'] || keys['ArrowDown']) mz += 1;
@@ -138,125 +239,17 @@ export function createRoninController(scene, onNotify) {
     if (keys['KeyD'] || keys['ArrowRight']) mx += 1;
     const ang = (mx !== 0 || mz !== 0) ? (Math.atan2(mx, mz) + camYaw) : root.rotation.y;
     root.rotation.y = ang;
-    dashDir.set(Math.sin(ang), 0, Math.cos(ang));
-    dashTimer = 0.22;
-    dashCooldown = 0.65;
-  }
-
-  function update(t, dt, keys, camYaw) {
-    if (comboWindow > 0) comboWindow -= dt;
-    if (dashCooldown > 0) dashCooldown -= dt;
-
-    let mx = 0, mz = 0;
-    if (keys['KeyW'] || keys['ArrowUp']) mz -= 1;
-    if (keys['KeyS'] || keys['ArrowDown']) mz += 1;
-    if (keys['KeyA'] || keys['ArrowLeft']) mx -= 1;
-    if (keys['KeyD'] || keys['ArrowRight']) mx += 1;
-
-    const moving = mx !== 0 || mz !== 0;
-    const sprinting = moving && (keys['ShiftLeft'] || keys['ShiftRight']);
-
-    // Рух (ривок або плавний біг/крок)
-    if (dashTimer > 0) {
-      dashTimer -= dt;
-      const dSpeed = 14.5 * dt;
-      root.position.x = Math.max(-14, Math.min(14, root.position.x + dashDir.x * dSpeed));
-      root.position.z = Math.max(-5.5, Math.min(12, root.position.z + dashDir.z * dSpeed));
-    } else if (moving) {
-      const moveAngle = Math.atan2(mx, mz) + camYaw;
-      const moveSpeed = (sprinting ? 6.6 : 4.2) * (slashTimer > 0 ? 0.45 : 1.0) * dt;
-      root.position.x = Math.max(-14, Math.min(14, root.position.x + Math.sin(moveAngle) * moveSpeed));
-      root.position.z = Math.max(-5.5, Math.min(12, root.position.z + Math.cos(moveAngle) * moveSpeed));
-      let diff = moveAngle - root.rotation.y;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      root.rotation.y += diff * Math.min(1, dt * 12);
-    }
-
-    // Плавне перемикання швидкості анімації
-    const targetSpeed = dashTimer > 0 ? 1.6 : (sprinting ? 1.45 : (moving ? 1.0 : 0.0));
-    speedBlend += (targetSpeed - speedBlend) * Math.min(1, dt * 10);
-    walkPhase += dt * (4.5 + speedBlend * 5.8);
-
-    // Скелетна анімація 12 кісток!
-    if (activeRig) {
-      const b = activeRig.bones;
-      const w = Math.min(1.3, speedBlend);
-      const s = Math.sin(walkPhase);
-      const c = Math.cos(walkPhase);
-
-      // 1. Таз (посадка + крок вгору/вниз + розгойдування стегон)
-      const crouch = dashTimer > 0 ? -0.18 : (-0.04 * w);
-      b.hips.position.y = 1.22 + crouch + Math.abs(s) * 0.075 * w + Math.sin(t * 2.4) * 0.014 * (1 - Math.min(1, w));
-      b.hips.rotation.set(0, s * 0.14 * w, c * 0.045 * w);
-
-      // 2. Ноги: справжні кроки стегнами та згинання колін!
-      const legAmp = 0.62 * w;
-      b.lThigh.rotation.set(-s * legAmp - (dashTimer > 0 ? 0.35 : 0), 0, 0);
-      b.rThigh.rotation.set( s * legAmp + (dashTimer > 0 ? 0.45 : 0), 0, 0);
-      b.lShin.rotation.set(Math.max(0,  c * 0.85 * w) + (dashTimer > 0 ? 0.5 : 0.08), 0, 0);
-      b.rShin.rotation.set(Math.max(0, -c * 0.85 * w) + (dashTimer > 0 ? 0.5 : 0.08), 0, 0);
-
-      // 3. Торс, груди та голова (дихання + нахил вперед при бігу/ривку)
-      const lean = dashTimer > 0 ? 0.38 : (0.14 * w);
-      b.spine.rotation.set(lean + Math.sin(t * 2.4) * 0.025, -s * 0.16 * w, 0);
-      b.chest.rotation.set(0.05 * w, -s * 0.12 * w, 0);
-      b.head.rotation.set(-lean * 0.55 + Math.sin(t * 1.9) * 0.03, 0, Math.sin(t * 1.4) * 0.035);
-
-      // 4. Руки: виводимо з A-пози у спокійну бойову стійку (завжди скидаємо ВСІ 3 осі X/Y/Z!)
-      b.lUpperArm.rotation.set(0.18 + s * 0.52 * w, 0, -0.46);
-      b.lForearm.rotation.set(-0.48 - Math.max(0, -s) * 0.35 * w, 0, -0.15);
-
-      b.rUpperArm.rotation.set(-0.12 - s * 0.40 * w, 0, 0.48);
-      b.rForearm.rotation.set(-0.35, 0.12, 0.14);
-
-      // 5. 3-ударне комбо катаною: меч спалахує й з'являється дуга ТІЛЬКИ під час удару!
-      if (slashTimer > 0) {
-        slashTimer = Math.max(0, slashTimer - dt);
-        const p = 1 - slashTimer / slashDuration;
-        const swing = Math.sin(p * Math.PI);
-
-        if (comboStep === 0) {
-          // Удар 1: швидкий діагональний розріз справа-наліво
-          b.chest.rotation.y = -0.75 + p * 1.55;
-          b.rUpperArm.rotation.set(-0.85 + p * 1.2, -0.9 + p * 2.1, 0.85);
-          b.rForearm.rotation.set(-0.25, 0.12, 0.14);
-          activeRig.slashTrail.rotation.set(Math.PI / 2 - 0.25, 0, -0.5 + p * 1.4);
-        } else if (comboStep === 1) {
-          // Удар 2: зворотний висхідний розріз зліва-направо
-          b.chest.rotation.y = 0.8 - p * 1.65;
-          b.rUpperArm.rotation.set(0.25 - p * 1.35, 1.1 - p * 2.2, 0.7);
-          b.rForearm.rotation.set(-0.35, 0.12, 0.14);
-          activeRig.slashTrail.rotation.set(Math.PI / 2 + 0.3, 0, 1.2 - p * 1.8);
-        } else {
-          // Удар 3: потужний вертикальний рублячий удар зверху-вниз!
-          b.spine.rotation.x = -0.25 + p * 0.72;
-          b.chest.rotation.y = (1 - p) * 0.5;
-          b.rUpperArm.rotation.set(-2.35 + p * 2.85, 0, 0.25);
-          b.rForearm.rotation.set(-0.2, 0.12, 0.14);
-          activeRig.slashTrail.rotation.set(0.1, Math.PI / 2, -0.8 + p * 1.6);
-        }
-
-        const showTrail = slashTimer > 0 && p > 0.1 && p < 0.9;
-        activeRig.katanaGroup.visible = true;
-        activeRig.slashTrail.visible = showTrail;
-        activeRig.trailMat.opacity = showTrail ? Math.pow(swing, 1.4) * 0.85 : 0;
-        activeRig.slashTrail.scale.setScalar(0.88 + swing * 0.26);
-        if (activeRig.bladeMat) activeRig.bladeMat.emissiveIntensity = showTrail ? swing * 1.9 : 0.4;
-      } else {
-        // Катана тримається в руці коротку мить для серії комбо, потім автоматично ховається в піхви!
-        activeRig.katanaGroup.visible = comboWindow > 0.55;
-        activeRig.slashTrail.visible = false;
-        activeRig.trailMat.opacity = 0;
-        if (activeRig.bladeMat) activeRig.bladeMat.emissiveIntensity = 0;
-      }
-    }
-
-    if (activeMixer) activeMixer.update(dt);
-    return slashTimer > 0 || dashTimer > 0;
+    rollDir.set(Math.sin(ang), 0, Math.cos(ang));
+    vx = rollDir.x * 11.2;
+    vz = rollDir.z * 11.2;
+    rollTimer = rollDuration;
+    rollCooldown = 0.72;
+    slashTimer = 0;
+    spawnDust(root.position.x, posY, root.position.z, 8, 1.5, false);
   }
 
   function setFxVisible(v) {
+    dustGroup.visible = v;
     if (activeRig && activeRig.slashTrail) {
       if (!v) {
         activeRig._trailWasVis = activeRig.slashTrail.visible;
@@ -267,5 +260,247 @@ export function createRoninController(scene, onNotify) {
     }
   }
 
-  return { root, loadCustomGLB, resetToRonin, triggerSlash, triggerDash, setFxVisible, update };
+  function update(t, dt, keys, camYaw) {
+    if (comboWindow > 0) comboWindow -= dt;
+    if (rollCooldown > 0) rollCooldown -= dt;
+    if (landImpact > 0) landImpact = Math.max(0, landImpact - dt * 4.5);
+    if (cameraShake > 0) cameraShake = Math.max(0, cameraShake - dt * 1.8);
+
+    updateDust(dt);
+
+    let mx = 0, mz = 0;
+    if (keys['KeyW'] || keys['ArrowUp']) mz -= 1;
+    if (keys['KeyS'] || keys['ArrowDown']) mz += 1;
+    if (keys['KeyA'] || keys['ArrowLeft']) mx -= 1;
+    if (keys['KeyD'] || keys['ArrowRight']) mx += 1;
+
+    const moving = mx !== 0 || mz !== 0;
+    const sprinting = moving && (keys['ShiftLeft'] || keys['ShiftRight']);
+
+    // 1. Горизонтальна фізика з розгоном, гальмуванням і нахилом у поворотах
+    let turnRate = 0;
+    if (rollTimer > 0) {
+      rollTimer = Math.max(0, rollTimer - dt);
+      const rollP = 1 - rollTimer / rollDuration;
+      const rollSpd = 11.5 * (1 - rollP * 0.45);
+      vx = rollDir.x * rollSpd;
+      vz = rollDir.z * rollSpd;
+      if (rollTimer === 0 && grounded) {
+        landImpact = 0.45;
+        spawnDust(root.position.x, 0, root.position.z, 6, 1.2, false);
+      }
+    } else if (moving) {
+      const moveAngle = Math.atan2(mx, mz) + camYaw;
+      const maxSpd = (sprinting ? 8.2 : 5.0) * (slashTimer > 0 ? 0.35 : 1.0);
+      const targetVx = Math.sin(moveAngle) * maxSpd;
+      const targetVz = Math.cos(moveAngle) * maxSpd;
+      const accel = grounded ? 28.0 : 9.0;
+      vx += (targetVx - vx) * Math.min(1, dt * accel);
+      vz += (targetVz - vz) * Math.min(1, dt * accel);
+
+      let diff = moveAngle - root.rotation.y;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      const stepRot = diff * Math.min(1, dt * (grounded ? 13 : 6));
+      root.rotation.y += stepRot;
+      turnRate = Math.max(-1, Math.min(1, diff * 1.4));
+    } else {
+      const drag = grounded ? 14.0 : 2.5;
+      vx *= Math.max(0, 1 - drag * dt);
+      vz *= Math.max(0, 1 - drag * dt);
+      if (Math.hypot(vx, vz) < 0.04) { vx = 0; vz = 0; }
+    }
+
+    // 2. Вертикальна фізика (стрибок + гравітація + приземлення)
+    if (!grounded || vy !== 0) {
+      vy -= 26.5 * dt;
+      posY += vy * dt;
+      if (posY <= 0) {
+        posY = 0;
+        const impact = Math.min(1, Math.abs(vy) / 13);
+        vy = 0;
+        grounded = true;
+        landImpact = Math.max(landImpact, 0.35 + impact * 0.65);
+        cameraShake = Math.max(cameraShake, airSlashing ? 0.36 : impact * 0.16);
+        spawnDust(root.position.x, 0, root.position.z, airSlashing ? 14 : 9, airSlashing ? 2.2 : 1.5, airSlashing);
+        airSlashing = false;
+      }
+    }
+
+    // Застосовуємо переміщення у межах арени
+    root.position.x = Math.max(-14, Math.min(14, root.position.x + vx * dt));
+    root.position.z = Math.max(-5.5, Math.min(12, root.position.z + vz * dt));
+    root.position.y = posY;
+
+    // Реальна швидкість по землі синхронізує цикл кроків (нуль ковзання!)
+    const horizSpeed = Math.hypot(vx, vz);
+    const normSpeed = Math.min(1.6, horizSpeed / 5.0);
+    speedBlend += (normSpeed - speedBlend) * Math.min(1, dt * 12);
+    bankAngle += (turnRate * Math.min(1, normSpeed) * 0.24 - bankAngle) * Math.min(1, dt * 10);
+
+    if (grounded && rollTimer <= 0 && horizSpeed > 0.25) {
+      walkPhase += horizSpeed * dt * 2.15;
+      const curSign = Math.sin(walkPhase) >= 0 ? 1 : -1;
+      if (curSign !== prevStepSign) {
+        prevStepSign = curSign;
+        // Пил під лівим або правим чоботом точно в момент постановки ноги!
+        const side = curSign * 0.22;
+        const fx = root.position.x + Math.cos(root.rotation.y) * side;
+        const fz = root.position.z - Math.sin(root.rotation.y) * side;
+        spawnDust(fx, 0, fz, sprinting ? 4 : 2, sprinting ? 1.15 : 0.75, false);
+      }
+    }
+
+    // === 3. Скелетна біомеханіка 12 кісток ===
+    if (activeRig) {
+      const b = activeRig.bones;
+      const w = Math.min(1.5, speedBlend);
+      const sprintK = Math.max(0, w - 0.95);
+      const s = Math.sin(walkPhase);
+      const c = Math.cos(walkPhase);
+      const bounce = -Math.cos(walkPhase * 2); // падіння тазу на ударі ноги, підйом на поштовху!
+
+      if (rollTimer > 0) {
+        // --- ПЕРЕКАТ (згруповане бойове сальто вперед 360°!) ---
+        const rp = 1 - rollTimer / rollDuration;
+        const spin = easeOutCubic(rp) * Math.PI * 2;
+        const tuck = Math.sin(rp * Math.PI);
+
+        b.hips.position.set(0, 1.22 - tuck * 0.48, 0);
+        b.hips.rotation.set(spin, 0, 0);
+
+        b.spine.rotation.set(0.65 * tuck, 0, 0);
+        b.chest.rotation.set(0.45 * tuck, 0, 0);
+        b.head.rotation.set(0.55 * tuck, 0, 0);
+
+        b.lThigh.rotation.set(-1.35 * tuck, 0, 0);
+        b.rThigh.rotation.set(-1.25 * tuck, 0, 0);
+        b.lShin.rotation.set(1.75 * tuck, 0, 0);
+        b.rShin.rotation.set(1.75 * tuck, 0, 0);
+
+        b.lUpperArm.rotation.set(-1.1 * tuck, 0, -0.35);
+        b.lForearm.rotation.set(-1.3 * tuck, 0, -0.2);
+        b.rUpperArm.rotation.set(-1.1 * tuck, 0, 0.35);
+        b.rForearm.rotation.set(-1.3 * tuck, 0, 0.2);
+      } else if (!grounded) {
+        // --- СТРИБОК / ПОЛІТ (атлетичне групування в повітрі) ---
+        const rise = Math.max(-1, Math.min(1, vy / 9.5));
+        b.hips.position.set(0, 1.24, 0);
+        b.hips.rotation.set(-rise * 0.14, 0, -bankAngle * 0.7);
+
+        b.spine.rotation.set(0.24 - rise * 0.12, 0, 0);
+        b.chest.rotation.set(0.12, 0, 0);
+        b.head.rotation.set(-0.14 + rise * 0.1, 0, 0);
+
+        // Одна нога підігнута вище, інша нижче — живий силует стрибка!
+        b.lThigh.rotation.set(-0.92 - rise * 0.25, 0, 0);
+        b.lShin.rotation.set(1.38 + rise * 0.22, 0, 0);
+        b.rThigh.rotation.set(-0.32 + rise * 0.15, 0, 0);
+        b.rShin.rotation.set(0.85, 0, 0);
+
+        b.lUpperArm.rotation.set(-0.55 - rise * 0.45, 0, -0.25);
+        b.lForearm.rotation.set(-0.95, 0, -0.15);
+        b.rUpperArm.rotation.set(-0.45 - rise * 0.45, 0, 0.25);
+        b.rForearm.rotation.set(-0.9, 0.1, 0.15);
+      } else {
+        // --- СПОКІЙ, БІГ, СПРИНТ + ПРИСІДАННЯ ПРИ ПРИЗЕМЛЕННІ ---
+        const squat = landImpact * 0.32;
+        const idleBreath = Math.sin(t * 2.5) * 0.022 * Math.max(0, 1 - w);
+        const runBounce = bounce * (0.095 + sprintK * 0.045) * Math.min(1.2, w);
+        const crouch = -0.07 * w - 0.10 * sprintK - squat;
+
+        // Зсув ваги з ноги на ногу + вертикальна пружність
+        b.hips.position.set(c * 0.055 * Math.min(1, w), 1.22 + crouch + runBounce + idleBreath, 0);
+        b.hips.rotation.set(0.06 * w + squat * 0.4, s * 0.22 * Math.min(1.25, w), c * 0.08 * Math.min(1, w) - bankAngle);
+
+        // Потужні біомеханічні кроки: високий винос коліна + поштовх назад
+        const strideAmp = 0.88 * Math.min(1.32, w);
+        const lDrive = -s * strideAmp;
+        const rDrive =  s * strideAmp;
+        // Згинання колін: різкий підйом п'яти на замаху + м'яке гасіння на опорі + присідання при посадці
+        const lKnee = Math.max(0,  c * 1.28 * Math.min(1.25, w)) + Math.max(0, -s) * 0.24 * w + 0.12 + squat * 2.1;
+        const rKnee = Math.max(0, -c * 1.28 * Math.min(1.25, w)) + Math.max(0,  s) * 0.24 * w + 0.12 + squat * 2.1;
+
+        b.lThigh.rotation.set(lDrive - squat * 1.15 - 0.08 * w, 0, 0);
+        b.rThigh.rotation.set(rDrive - squat * 1.15 - 0.08 * w, 0, 0);
+        b.lShin.rotation.set(lKnee, 0, 0);
+        b.rShin.rotation.set(rKnee, 0, 0);
+
+        // Протифазне скручування торсу та нахил уперед при спринті
+        const lean = 0.20 * w + 0.26 * sprintK + squat * 0.6;
+        b.spine.rotation.set(lean + Math.sin(t * 2.5) * 0.03, -s * 0.24 * Math.min(1.2, w), -bankAngle * 0.65);
+        b.chest.rotation.set(0.08 * w, -s * 0.20 * Math.min(1.2, w), 0);
+        // Голова стабілізує погляд уперед
+        b.head.rotation.set(-lean * 0.62 + Math.sin(t * 1.8) * 0.03, s * 0.18 * Math.min(1, w), bankAngle * 0.5 + Math.sin(t * 1.3) * 0.03);
+
+        // Енергійна робота рук у бігу (протилежно ногам, лікті гнуться на замаху вперед)
+        const armSwing = 0.85 * Math.min(1.3, w);
+        const lArmF = s * armSwing;
+        const rArmF = -s * armSwing;
+
+        b.lUpperArm.rotation.set(0.14 + lArmF + sprintK * 0.15, 0, -0.46 + Math.min(0.15, w * 0.08));
+        b.lForearm.rotation.set(-0.42 - Math.max(0, -lArmF) * 0.75 - 0.32 * w, 0, -0.14);
+
+        b.rUpperArm.rotation.set(-0.08 + rArmF + sprintK * 0.15, 0, 0.46 - Math.min(0.15, w * 0.08));
+        b.rForearm.rotation.set(-0.40 - Math.max(0, -rArmF) * 0.75 - 0.30 * w, 0.1, 0.14);
+      }
+
+      // === 4. Бойові удари Іайдо (клинок і дуга з'являються ЛИШЕ під час атаки!) ===
+      if (slashTimer > 0) {
+        slashTimer = Math.max(0, slashTimer - dt);
+        const rawP = 1 - slashTimer / slashDuration;
+        // Різкий «хльосткий» удар: швидкий замах -> блискавичний розріз -> фіксація
+        const p = easeOutCubic(rawP);
+        const swing = Math.sin(rawP * Math.PI);
+
+        if (comboStep === 0) {
+          // Удар 1: глибокий скручений горизонтально-діагональний розріз справа-наліво
+          b.spine.rotation.x += 0.16 * swing;
+          b.chest.rotation.y = -0.95 + p * 1.95;
+          b.lUpperArm.rotation.set(0.55, 0, -0.32);
+          b.rUpperArm.rotation.set(-0.95 + p * 1.35, -1.05 + p * 2.35, 0.88);
+          b.rForearm.rotation.set(-0.22, 0.12, 0.14);
+          activeRig.slashTrail.rotation.set(Math.PI / 2 - 0.24, 0, -0.6 + p * 1.7);
+        } else if (comboStep === 1) {
+          // Удар 2: висхідний зворотний розріз зліва-направо з розворотом плечей
+          b.spine.rotation.x += 0.12 * swing;
+          b.chest.rotation.y = 0.95 - p * 1.95;
+          b.lUpperArm.rotation.set(-0.45, 0, -0.25);
+          b.rUpperArm.rotation.set(0.35 - p * 1.55, 1.2 - p * 2.45, 0.72);
+          b.rForearm.rotation.set(-0.30, 0.12, 0.14);
+          activeRig.slashTrail.rotation.set(Math.PI / 2 + 0.32, 0, 1.3 - p * 2.0);
+        } else {
+          // Удар 3 (або удар у повітрі): дворучний/вертикальний рублячий розріз зверху-вниз!
+          const pBack = easeInOutBack(rawP);
+          b.spine.rotation.x = -0.32 + p * 0.85;
+          b.chest.rotation.y = (1 - p) * 0.55;
+          b.lUpperArm.rotation.set(-1.6 + p * 2.1, 0.35, -0.3);
+          b.rUpperArm.rotation.set(-2.5 + pBack * 3.05, 0, 0.22);
+          b.rForearm.rotation.set(-0.18, 0.12, 0.14);
+          activeRig.slashTrail.rotation.set(0.08, Math.PI / 2, -0.9 + p * 1.8);
+        }
+
+        const showTrail = slashTimer > 0 && rawP > 0.1 && rawP < 0.88;
+        activeRig.katanaGroup.visible = true;
+        activeRig.slashTrail.visible = showTrail;
+        activeRig.trailMat.opacity = showTrail ? Math.pow(swing, 1.3) * 0.9 : 0;
+        activeRig.slashTrail.scale.setScalar(0.9 + swing * 0.3);
+        if (activeRig.bladeMat) activeRig.bladeMat.emissiveIntensity = showTrail ? swing * 2.0 : 0.45;
+      } else {
+        activeRig.katanaGroup.visible = comboWindow > 0.58 && rollTimer <= 0;
+        activeRig.slashTrail.visible = false;
+        activeRig.trailMat.opacity = 0;
+        if (activeRig.bladeMat) activeRig.bladeMat.emissiveIntensity = 0;
+      }
+    }
+
+    if (activeMixer) activeMixer.update(dt);
+    return {
+      isSlashing: slashTimer > 0 || rollTimer > 0,
+      shake: cameraShake,
+      speedRatio: Math.min(1, horizSpeed / 8.2),
+    };
+  }
+
+  return { root, loadCustomGLB, resetToRonin, triggerJump, triggerSlash, triggerDash, setFxVisible, update };
 }
