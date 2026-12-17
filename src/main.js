@@ -19,7 +19,8 @@ function showToast(text) {
 //    sceneRT       — повна освітлена 3D-сцена
 //    heroNormalRT  — 3D-нормалі та маска видимого героя (для подвійної сітки ASCII + 3D-контурів!)
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+// DPR = 1 ідеально для чіткої ASCII-сітки і дає до 4× більший FPS на HiDPI екранах
+renderer.setPixelRatio(1);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -73,11 +74,14 @@ let targetCamYaw = camYaw, targetCamPitch = camPitch, targetCamDist = camDist;
 window.addEventListener('keydown', (e) => {
   keys[e.code] = true;
   if (e.code === 'Space') { e.preventDefault(); ronin.triggerSlash(); }
+  if (e.code === 'KeyE' || e.code === 'ControlLeft') { ronin.triggerDash(camYaw, keys); }
 });
 window.addEventListener('keyup', (e) => { keys[e.code] = false; });
 
 let dragging = false, lastX = 0, lastY = 0, dragMoved = false;
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('pointerdown', (e) => {
+  if (e.button === 2) { ronin.triggerDash(camYaw, keys); return; }
   dragging = true; dragMoved = false; lastX = e.clientX; lastY = e.clientY;
 });
 window.addEventListener('pointermove', (e) => {

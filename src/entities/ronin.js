@@ -1,139 +1,112 @@
 import * as THREE from 'three';
 import { GLTFLoader } from '../../vendor/GLTFLoader.js';
+import { buildAutoRiggedSkinnedMesh } from './autoRig.js';
 
 export function createRoninController(scene, onNotify) {
   const root = new THREE.Group();
   scene.add(root);
 
-  const parts = {};
-  let activeGlbModel = null;
+  let activeRig = null;       // { skinned, bones, katanaGroup, slashTrail, trailMat }
+  let customGlb = null;       // зовнішня модель із вбудованим скелетом
   let activeMixer = null;
-  let slashAnim = 0;
 
-  // Запасний процедурний самурай (показується лише поки вантажиться GLB)
-  function buildProceduralRonin() {
-    const g = new THREE.Group();
-    const robeMat = new THREE.MeshStandardMaterial({ color: 0xb8c2d1, roughness: 0.72, metalness: 0.15 });
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x3f4756, roughness: 0.8 });
-    const hatMat = new THREE.MeshStandardMaterial({ color: 0xdce4f0, roughness: 0.65, side: THREE.DoubleSide });
-    const bladeMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff, emissive: 0xff9d2e, emissiveIntensity: 0.45, metalness: 0.9, roughness: 0.2,
-    });
-
-    const hakama = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.52, 1.1, 10), robeMat);
-    hakama.position.y = 0.62;
-    g.add(hakama);
-
-    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.31, 0.85, 10), darkMat);
-    torso.position.y = 1.5;
-    g.add(torso);
-
-    const headGroup = new THREE.Group();
-    headGroup.position.y = 2.08;
-    const hatCone = new THREE.Mesh(new THREE.ConeGeometry(0.76, 0.34, 18, 1, true), hatMat);
-    hatCone.position.y = 0.18;
-    headGroup.add(hatCone);
-    g.add(headGroup);
-
-    const swordPivot = new THREE.Group();
-    swordPivot.position.set(0.45, 1.65, 0.1);
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.09, 1.55), bladeMat);
-    blade.position.set(0.05, -0.62, 1.28);
-    swordPivot.add(blade);
-    g.add(swordPivot);
-
-    parts.root = g;
-    parts.head = headGroup;
-    parts.swordPivot = swordPivot;
-    return g;
-  }
-
-  const fallbackRonin = buildProceduralRonin();
-  root.add(fallbackRonin);
+  // Бойовий стан і механіка
+  let speedBlend = 0;         // плавний перехід 0=стійка .. 1=хода .. 1.5=біг
+  let walkPhase = 0;
+  let comboStep = 0;          // 0, 1, 2 (3-ударне комбо катаною!)
+  let comboWindow = 0;
+  let slashTimer = 0;
+  let slashDuration = 0.38;
+  let dashTimer = 0;
+  let dashCooldown = 0;
+  const dashDir = new THREE.Vector3(0, 0, 1);
 
   const gltfLoader = new GLTFLoader();
 
-  function mountGltfScene(gltf, label, yawOffset = 0, onLoaded) {
-    if (activeGlbModel) root.remove(activeGlbModel);
-    fallbackRonin.visible = false;
+  const sculptMat = new THREE.MeshStandardMaterial({
+    color: 0xdbe4f2,
+    roughness: 0.52,
+    metalness: 0.26,
+    side: THREE.DoubleSide,
+  });
 
-    const wrapper = new THREE.Group();
-    const model = gltf.scene;
-
-    // Вирівнюємо масштаб під сцену (висота ~2.6 м)
-    const box = new THREE.Box3().setFromObject(model);
-    const size = box.getSize(new THREE.Vector3());
-    const maxDim = Math.max(size.x, size.y, size.z) || 1;
-    model.scale.setScalar(2.6 / maxDim);
-    model.rotation.y = yawOffset;
-
-    box.setFromObject(model);
-    const center = box.getCenter(new THREE.Vector3());
-    model.position.x -= center.x;
-    model.position.z -= center.z;
-    model.position.y -= box.min.y;
-
-    // Скульптурний матеріал для чіткого рельєфу в ASCII-шейдері
-    const sculptMat = new THREE.MeshStandardMaterial({
-      color: 0xd5deeb,
-      roughness: 0.56,
-      metalness: 0.24,
-      side: THREE.DoubleSide,
-    });
-
-    model.traverse((obj) => {
-      if (obj.isMesh) {
-        obj.castShadow = true;
-        obj.receiveShadow = true;
-        if (obj.geometry && !obj.geometry.attributes.normal) {
-          obj.geometry.computeVertexNormals();
-        }
-        // Якщо модель без текстури (чиста геометрія з Hunyuan3D), ставимо скульптурний матеріал
-        const hasTex = obj.material && (obj.material.map || obj.material.vertexColors);
-        if (!hasTex) {
-          obj.material = sculptMat;
-        } else if (obj.material && obj.material.color) {
-          obj.material.roughness = Math.min(obj.material.roughness ?? 0.7, 0.75);
-        }
-      }
-    });
-
-    wrapper.add(model);
-    activeGlbModel = wrapper;
-    root.add(activeGlbModel);
-
-    activeMixer = null;
-    if (gltf.animations && gltf.animations.length > 0) {
-      activeMixer = new THREE.AnimationMixer(model);
-      activeMixer.clipAction(gltf.animations[0]).play();
+  function clearHero() {
+    if (activeRig) {
+      root.remove(activeRig.skinned);
+      root.remove(activeRig.slashTrail);
+      activeRig = null;
     }
-    onLoaded?.();
-    onNotify(`⚔️ Завантажено 3D-модель: ${label}`);
+    if (customGlb) {
+      root.remove(customGlb);
+      customGlb = null;
+    }
+    activeMixer = null;
   }
 
-  function loadDefaultHunyuanRonin() {
+  function mountAutoRiggedGltf(gltf, label, onLoaded) {
+    clearHero();
+
+    // Якщо у зовнішнього .glb вже є власна скелетна анімація — використовуємо її
+    if (gltf.animations && gltf.animations.length > 0) {
+      const model = gltf.scene;
+      const box = new THREE.Box3().setFromObject(model);
+      const size = box.getSize(new THREE.Vector3());
+      model.scale.setScalar(2.6 / (Math.max(size.x, size.y, size.z) || 1));
+      box.setFromObject(model);
+      const center = box.getCenter(new THREE.Vector3());
+      model.position.set(-center.x, -box.min.y, -center.z);
+      customGlb = model;
+      root.add(customGlb);
+      activeMixer = new THREE.AnimationMixer(customGlb);
+      activeMixer.clipAction(gltf.animations[0]).play();
+      onLoaded?.();
+      onNotify(`⚔️ Завантажено анімовану модель: ${label}`);
+      return;
+    }
+
+    // Знаходимо головний Mesh і вбудовуємо наш 12-кістковий гуманоїдний скелет!
+    let firstMesh = null;
+    gltf.scene.traverse((obj) => {
+      if (!firstMesh && obj.isMesh && obj.geometry) firstMesh = obj;
+    });
+    if (!firstMesh) {
+      onNotify('❌ У файлі .glb не знайдено 3D-геометрії');
+      return;
+    }
+
+    const hasTex = firstMesh.material && (firstMesh.material.map || firstMesh.material.vertexColors);
+    const mat = hasTex ? firstMesh.material : sculptMat;
+
+    activeRig = buildAutoRiggedSkinnedMesh(firstMesh.geometry, mat);
+    root.add(activeRig.skinned);
+    root.add(activeRig.slashTrail);
+
+    onLoaded?.();
+    onNotify(`⚔️ ${label}: вбудовано 12-кістковий скелет + 3-ударне комбо!`);
+  }
+
+  function loadDefaultRonin() {
+    // Завантажуємо оптимізовану версію (51K полігонів -> 60 FPS!) з резервом на оригінал
     gltfLoader.load(
-      './assets/ronin_3d.glb',
-      (gltf) => mountGltfScene(gltf, 'Hunyuan3D Самурай-Ронін', 0),
+      './assets/ronin_3d_opt.glb',
+      (gltf) => mountAutoRiggedGltf(gltf, 'Самурай-Ронін (Hunyuan3D + Авто-скелет)'),
       undefined,
-      (err) => {
-        console.warn('Fallback to procedural ronin:', err);
-        fallbackRonin.visible = true;
+      () => {
+        gltfLoader.load('./assets/ronin_3d.glb', (gltf) => mountAutoRiggedGltf(gltf, 'Самурай-Ронін'));
       }
     );
   }
 
-  // Автозавантаження нашого згенерованого в Colab Самурая!
-  loadDefaultHunyuanRonin();
+  loadDefaultRonin();
 
   function loadCustomGLB(file, onLoaded) {
     const url = URL.createObjectURL(file);
-    onNotify(`⏳ Завантажую ${file.name}...`);
+    onNotify(`⏳ Ригінг та завантаження ${file.name}...`);
     gltfLoader.load(
       url,
       (gltf) => {
         URL.revokeObjectURL(url);
-        mountGltfScene(gltf, file.name, 0, onLoaded);
+        mountAutoRiggedGltf(gltf, file.name, onLoaded);
       },
       undefined,
       (err) => {
@@ -145,14 +118,35 @@ export function createRoninController(scene, onNotify) {
   }
 
   function resetToRonin() {
-    loadDefaultHunyuanRonin();
+    loadDefaultRonin();
   }
 
   function triggerSlash() {
-    if (slashAnim <= 0) slashAnim = 0.42;
+    if (slashTimer > 0.1) return; // невелике вікно буфера комбо
+    comboStep = comboWindow > 0 ? (comboStep + 1) % 3 : 0;
+    slashDuration = comboStep === 2 ? 0.46 : 0.34;
+    slashTimer = slashDuration;
+    comboWindow = 0.85;
+  }
+
+  function triggerDash(camYaw, keys) {
+    if (dashCooldown > 0 || dashTimer > 0) return;
+    let mx = 0, mz = 0;
+    if (keys['KeyW'] || keys['ArrowUp']) mz -= 1;
+    if (keys['KeyS'] || keys['ArrowDown']) mz += 1;
+    if (keys['KeyA'] || keys['ArrowLeft']) mx -= 1;
+    if (keys['KeyD'] || keys['ArrowRight']) mx += 1;
+    const ang = (mx !== 0 || mz !== 0) ? (Math.atan2(mx, mz) + camYaw) : root.rotation.y;
+    root.rotation.y = ang;
+    dashDir.set(Math.sin(ang), 0, Math.cos(ang));
+    dashTimer = 0.22;
+    dashCooldown = 0.65;
   }
 
   function update(t, dt, keys, camYaw) {
+    if (comboWindow > 0) comboWindow -= dt;
+    if (dashCooldown > 0) dashCooldown -= dt;
+
     let mx = 0, mz = 0;
     if (keys['KeyW'] || keys['ArrowUp']) mz -= 1;
     if (keys['KeyS'] || keys['ArrowDown']) mz += 1;
@@ -160,38 +154,116 @@ export function createRoninController(scene, onNotify) {
     if (keys['KeyD'] || keys['ArrowRight']) mx += 1;
 
     const moving = mx !== 0 || mz !== 0;
-    if (moving) {
+    const sprinting = moving && (keys['ShiftLeft'] || keys['ShiftRight']);
+
+    // Рух (ривок або плавний біг/крок)
+    if (dashTimer > 0) {
+      dashTimer -= dt;
+      const dSpeed = 14.5 * dt;
+      root.position.x = Math.max(-14, Math.min(14, root.position.x + dashDir.x * dSpeed));
+      root.position.z = Math.max(-5.5, Math.min(12, root.position.z + dashDir.z * dSpeed));
+    } else if (moving) {
       const moveAngle = Math.atan2(mx, mz) + camYaw;
-      const speed = 4.2 * dt;
-      root.position.x = Math.max(-14, Math.min(14, root.position.x + Math.sin(moveAngle) * speed));
-      root.position.z = Math.max(-5.5, Math.min(12, root.position.z + Math.cos(moveAngle) * speed));
+      const moveSpeed = (sprinting ? 6.6 : 4.2) * (slashTimer > 0 ? 0.45 : 1.0) * dt;
+      root.position.x = Math.max(-14, Math.min(14, root.position.x + Math.sin(moveAngle) * moveSpeed));
+      root.position.z = Math.max(-5.5, Math.min(12, root.position.z + Math.cos(moveAngle) * moveSpeed));
       let diff = moveAngle - root.rotation.y;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      root.rotation.y += diff * Math.min(1, dt * 10);
+      root.rotation.y += diff * Math.min(1, dt * 12);
     }
 
-    if (activeGlbModel) {
-      const bob = moving ? Math.abs(Math.sin(t * 9.5)) * 0.1 : Math.sin(t * 2.2) * 0.025;
-      activeGlbModel.position.y = bob;
-      activeGlbModel.rotation.x = moving ? 0.08 : 0;
-      activeGlbModel.rotation.z = moving ? Math.sin(t * 9.5) * 0.05 : Math.sin(t * 1.6) * 0.015;
+    // Плавне перемикання швидкості анімації
+    const targetSpeed = dashTimer > 0 ? 1.6 : (sprinting ? 1.45 : (moving ? 1.0 : 0.0));
+    speedBlend += (targetSpeed - speedBlend) * Math.min(1, dt * 10);
+    walkPhase += dt * (4.5 + speedBlend * 5.8);
 
-      if (slashAnim > 0) {
-        slashAnim -= dt;
-        const prog = 1 - Math.max(0, slashAnim) / 0.42;
-        activeGlbModel.rotation.y = Math.sin(prog * Math.PI) * 1.6;
+    // Скелетна анімація 12 кісток!
+    if (activeRig) {
+      const b = activeRig.bones;
+      const w = Math.min(1.3, speedBlend);
+      const s = Math.sin(walkPhase);
+      const c = Math.cos(walkPhase);
+
+      // 1. Таз (посадка + крок вгору/вниз + розгойдування стегон)
+      const crouch = dashTimer > 0 ? -0.18 : (-0.04 * w);
+      b.hips.position.y = 1.22 + crouch + Math.abs(s) * 0.075 * w + Math.sin(t * 2.4) * 0.014 * (1 - Math.min(1, w));
+      b.hips.rotation.y = s * 0.14 * w;
+      b.hips.rotation.z = c * 0.045 * w;
+
+      // 2. Ноги: справжні кроки стегнами та згинання колін!
+      const legAmp = 0.62 * w;
+      b.lThigh.rotation.x = -s * legAmp - (dashTimer > 0 ? 0.35 : 0);
+      b.rThigh.rotation.x =  s * legAmp + (dashTimer > 0 ? 0.45 : 0);
+      b.lShin.rotation.x  = Math.max(0,  c * 0.85 * w) + (dashTimer > 0 ? 0.5 : 0.08);
+      b.rShin.rotation.x  = Math.max(0, -c * 0.85 * w) + (dashTimer > 0 ? 0.5 : 0.08);
+
+      // 3. Торс, груди та голова (дихання + нахил вперед при бігу/ривку)
+      const lean = dashTimer > 0 ? 0.38 : (0.14 * w);
+      b.spine.rotation.x = lean + Math.sin(t * 2.4) * 0.025;
+      b.spine.rotation.y = -s * 0.16 * w;
+      b.chest.rotation.x = 0.05 * w;
+      b.chest.rotation.y = -s * 0.12 * w;
+      b.head.rotation.x = -lean * 0.55 + Math.sin(t * 1.9) * 0.03;
+      b.head.rotation.z = Math.sin(t * 1.4) * 0.035;
+
+      // 4. Руки: виводимо з A-пози у природну бойову стійку самурая!
+      //    (у A-позі руки підняті на ~45° вбік -> опускаємо z до тіла)
+      b.lUpperArm.rotation.z = -0.45;
+      b.lUpperArm.rotation.x = 0.18 + s * 0.52 * w;
+      b.lForearm.rotation.x  = -0.48 - Math.max(0, -s) * 0.35 * w;
+      b.lForearm.rotation.z  = -0.15;
+
+      b.rUpperArm.rotation.z = 0.42;
+      b.rUpperArm.rotation.x = -0.25 - s * 0.42 * w;
+      b.rForearm.rotation.x  = -0.55;
+      b.rForearm.rotation.z  = 0.18;
+      b.rForearm.rotation.y  = 0.2;
+
+      // 5. 3-ударне комбо катаною + вогняний шлейф!
+      if (slashTimer > 0) {
+        slashTimer = Math.max(0, slashTimer - dt);
+        const p = 1 - slashTimer / slashDuration;
+        const swing = Math.sin(p * Math.PI);
+
+        if (comboStep === 0) {
+          // Удар 1: швидкий діагональний розріз справа-наліво
+          b.chest.rotation.y = -0.75 + p * 1.55;
+          b.rUpperArm.rotation.z = 0.85;
+          b.rUpperArm.rotation.x = -0.85 + p * 1.2;
+          b.rUpperArm.rotation.y = -0.9 + p * 2.1;
+          b.rForearm.rotation.x = -0.25;
+          activeRig.slashTrail.rotation.set(Math.PI / 2 - 0.25, 0, -0.5 + p * 1.4);
+        } else if (comboStep === 1) {
+          // Удар 2: зворотний висхідний розріз зліва-направо
+          b.chest.rotation.y = 0.8 - p * 1.65;
+          b.rUpperArm.rotation.z = 0.7;
+          b.rUpperArm.rotation.x = 0.25 - p * 1.35;
+          b.rUpperArm.rotation.y = 1.1 - p * 2.2;
+          b.rForearm.rotation.x = -0.35;
+          activeRig.slashTrail.rotation.set(Math.PI / 2 + 0.3, 0, 1.2 - p * 1.8);
+        } else {
+          // Удар 3: потужний вертикальний рублячий удар зверху-вниз!
+          b.spine.rotation.x = -0.25 + p * 0.72;
+          b.chest.rotation.y = (1 - p) * 0.5;
+          b.rUpperArm.rotation.z = 0.25;
+          b.rUpperArm.rotation.x = -2.35 + p * 2.85;
+          b.rForearm.rotation.x = -0.2;
+          activeRig.slashTrail.rotation.set(0.1, Math.PI / 2, -0.8 + p * 1.6);
+        }
+
+        activeRig.slashTrail.visible = true;
+        activeRig.trailMat.opacity = swing * 0.9;
+        activeRig.slashTrail.scale.setScalar(0.85 + swing * 0.35);
       } else {
-        activeGlbModel.rotation.y = 0;
+        activeRig.slashTrail.visible = false;
+        activeRig.trailMat.opacity = 0;
       }
-    } else if (fallbackRonin.visible) {
-      parts.root.position.y = Math.sin(t * 2.4) * 0.03;
-      if (slashAnim > 0) slashAnim -= dt;
     }
 
     if (activeMixer) activeMixer.update(dt);
-    return slashAnim > 0;
+    return slashTimer > 0 || dashTimer > 0;
   }
 
-  return { root, loadCustomGLB, resetToRonin, triggerSlash, update };
+  return { root, loadCustomGLB, resetToRonin, triggerSlash, triggerDash, update };
 }
