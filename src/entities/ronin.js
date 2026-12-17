@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from '../../vendor/GLTFLoader.js';
-import { buildAutoRiggedSkinnedMesh } from './autoRig.js?v=3';
+import { buildAutoRiggedSkinnedMesh } from './autoRig.js?v=5';
 
 export function createRoninController(scene, onNotify) {
   const root = new THREE.Group();
@@ -188,39 +188,29 @@ export function createRoninController(scene, onNotify) {
       // 1. Таз (посадка + крок вгору/вниз + розгойдування стегон)
       const crouch = dashTimer > 0 ? -0.18 : (-0.04 * w);
       b.hips.position.y = 1.22 + crouch + Math.abs(s) * 0.075 * w + Math.sin(t * 2.4) * 0.014 * (1 - Math.min(1, w));
-      b.hips.rotation.y = s * 0.14 * w;
-      b.hips.rotation.z = c * 0.045 * w;
+      b.hips.rotation.set(0, s * 0.14 * w, c * 0.045 * w);
 
       // 2. Ноги: справжні кроки стегнами та згинання колін!
       const legAmp = 0.62 * w;
-      b.lThigh.rotation.x = -s * legAmp - (dashTimer > 0 ? 0.35 : 0);
-      b.rThigh.rotation.x =  s * legAmp + (dashTimer > 0 ? 0.45 : 0);
-      b.lShin.rotation.x  = Math.max(0,  c * 0.85 * w) + (dashTimer > 0 ? 0.5 : 0.08);
-      b.rShin.rotation.x  = Math.max(0, -c * 0.85 * w) + (dashTimer > 0 ? 0.5 : 0.08);
+      b.lThigh.rotation.set(-s * legAmp - (dashTimer > 0 ? 0.35 : 0), 0, 0);
+      b.rThigh.rotation.set( s * legAmp + (dashTimer > 0 ? 0.45 : 0), 0, 0);
+      b.lShin.rotation.set(Math.max(0,  c * 0.85 * w) + (dashTimer > 0 ? 0.5 : 0.08), 0, 0);
+      b.rShin.rotation.set(Math.max(0, -c * 0.85 * w) + (dashTimer > 0 ? 0.5 : 0.08), 0, 0);
 
       // 3. Торс, груди та голова (дихання + нахил вперед при бігу/ривку)
       const lean = dashTimer > 0 ? 0.38 : (0.14 * w);
-      b.spine.rotation.x = lean + Math.sin(t * 2.4) * 0.025;
-      b.spine.rotation.y = -s * 0.16 * w;
-      b.chest.rotation.x = 0.05 * w;
-      b.chest.rotation.y = -s * 0.12 * w;
-      b.head.rotation.x = -lean * 0.55 + Math.sin(t * 1.9) * 0.03;
-      b.head.rotation.z = Math.sin(t * 1.4) * 0.035;
+      b.spine.rotation.set(lean + Math.sin(t * 2.4) * 0.025, -s * 0.16 * w, 0);
+      b.chest.rotation.set(0.05 * w, -s * 0.12 * w, 0);
+      b.head.rotation.set(-lean * 0.55 + Math.sin(t * 1.9) * 0.03, 0, Math.sin(t * 1.4) * 0.035);
 
-      // 4. Руки: виводимо з A-пози у природну бойову стійку самурая!
-      //    (у A-позі руки підняті на ~45° вбік -> опускаємо z до тіла)
-      b.lUpperArm.rotation.z = -0.45;
-      b.lUpperArm.rotation.x = 0.18 + s * 0.52 * w;
-      b.lForearm.rotation.x  = -0.48 - Math.max(0, -s) * 0.35 * w;
-      b.lForearm.rotation.z  = -0.15;
+      // 4. Руки: виводимо з A-пози у спокійну бойову стійку (завжди скидаємо ВСІ 3 осі X/Y/Z!)
+      b.lUpperArm.rotation.set(0.18 + s * 0.52 * w, 0, -0.46);
+      b.lForearm.rotation.set(-0.48 - Math.max(0, -s) * 0.35 * w, 0, -0.15);
 
-      b.rUpperArm.rotation.z = 0.42;
-      b.rUpperArm.rotation.x = -0.25 - s * 0.42 * w;
-      b.rForearm.rotation.x  = -0.55;
-      b.rForearm.rotation.z  = 0.18;
-      b.rForearm.rotation.y  = 0.2;
+      b.rUpperArm.rotation.set(-0.12 - s * 0.40 * w, 0, 0.48);
+      b.rForearm.rotation.set(-0.35, 0.12, 0.14);
 
-      // 5. 3-ударне комбо катаною + вогняний шлейф!
+      // 5. 3-ударне комбо катаною: меч спалахує й з'являється дуга ТІЛЬКИ під час удару!
       if (slashTimer > 0) {
         slashTimer = Math.max(0, slashTimer - dt);
         const p = 1 - slashTimer / slashDuration;
@@ -229,36 +219,36 @@ export function createRoninController(scene, onNotify) {
         if (comboStep === 0) {
           // Удар 1: швидкий діагональний розріз справа-наліво
           b.chest.rotation.y = -0.75 + p * 1.55;
-          b.rUpperArm.rotation.z = 0.85;
-          b.rUpperArm.rotation.x = -0.85 + p * 1.2;
-          b.rUpperArm.rotation.y = -0.9 + p * 2.1;
-          b.rForearm.rotation.x = -0.25;
+          b.rUpperArm.rotation.set(-0.85 + p * 1.2, -0.9 + p * 2.1, 0.85);
+          b.rForearm.rotation.set(-0.25, 0.12, 0.14);
           activeRig.slashTrail.rotation.set(Math.PI / 2 - 0.25, 0, -0.5 + p * 1.4);
         } else if (comboStep === 1) {
           // Удар 2: зворотний висхідний розріз зліва-направо
           b.chest.rotation.y = 0.8 - p * 1.65;
-          b.rUpperArm.rotation.z = 0.7;
-          b.rUpperArm.rotation.x = 0.25 - p * 1.35;
-          b.rUpperArm.rotation.y = 1.1 - p * 2.2;
-          b.rForearm.rotation.x = -0.35;
+          b.rUpperArm.rotation.set(0.25 - p * 1.35, 1.1 - p * 2.2, 0.7);
+          b.rForearm.rotation.set(-0.35, 0.12, 0.14);
           activeRig.slashTrail.rotation.set(Math.PI / 2 + 0.3, 0, 1.2 - p * 1.8);
         } else {
           // Удар 3: потужний вертикальний рублячий удар зверху-вниз!
           b.spine.rotation.x = -0.25 + p * 0.72;
           b.chest.rotation.y = (1 - p) * 0.5;
-          b.rUpperArm.rotation.z = 0.25;
-          b.rUpperArm.rotation.x = -2.35 + p * 2.85;
-          b.rForearm.rotation.x = -0.2;
+          b.rUpperArm.rotation.set(-2.35 + p * 2.85, 0, 0.25);
+          b.rForearm.rotation.set(-0.2, 0.12, 0.14);
           activeRig.slashTrail.rotation.set(0.1, Math.PI / 2, -0.8 + p * 1.6);
         }
 
         const showTrail = slashTimer > 0 && p > 0.1 && p < 0.9;
+        activeRig.katanaGroup.visible = true;
         activeRig.slashTrail.visible = showTrail;
         activeRig.trailMat.opacity = showTrail ? Math.pow(swing, 1.4) * 0.85 : 0;
         activeRig.slashTrail.scale.setScalar(0.88 + swing * 0.26);
+        if (activeRig.bladeMat) activeRig.bladeMat.emissiveIntensity = showTrail ? swing * 1.9 : 0.4;
       } else {
+        // Катана тримається в руці коротку мить для серії комбо, потім автоматично ховається в піхви!
+        activeRig.katanaGroup.visible = comboWindow > 0.55;
         activeRig.slashTrail.visible = false;
         activeRig.trailMat.opacity = 0;
+        if (activeRig.bladeMat) activeRig.bladeMat.emissiveIntensity = 0;
       }
     }
 

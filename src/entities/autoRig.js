@@ -192,35 +192,37 @@ export function buildAutoRiggedSkinnedMesh(sourceGeometry, material) {
   const skeleton = new THREE.Skeleton(boneList);
   skinned.bind(skeleton);
 
-  // 5. Прикріплюємо витягнуту світну 3D-катану + вогняний шлейф удару прямо до правої кисті!
+  // 5. Прикріплюємо 3D-катану (схована в піхвах у спокої -> з'являється в руці ЛИШЕ під час удару/комбо!)
   const katanaGroup = new THREE.Group();
   katanaGroup.position.set(-0.24, -0.30, 0.05);
-  katanaGroup.rotation.set(1.18, 0.15, -0.32);
+  katanaGroup.rotation.set(1.45, 0.05, -0.22);
+  katanaGroup.visible = false;
 
   const hilt = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.028, 0.032, 0.34, 8),
-    new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0x7c2d12, emissiveIntensity: 0.6 })
+    new THREE.CylinderGeometry(0.026, 0.030, 0.34, 8),
+    new THREE.MeshStandardMaterial({ color: 0x252832, roughness: 0.85, metalness: 0.15 })
   );
   katanaGroup.add(hilt);
 
   const tsuba = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.085, 0.085, 0.025, 12),
-    new THREE.MeshStandardMaterial({ color: 0xfde68a, metalness: 0.85, roughness: 0.2 })
+    new THREE.CylinderGeometry(0.08, 0.08, 0.024, 12),
+    new THREE.MeshStandardMaterial({ color: 0x8c7348, metalness: 0.8, roughness: 0.3 })
   );
   tsuba.position.y = 0.18;
   katanaGroup.add(tsuba);
 
+  const bladeMat = new THREE.MeshStandardMaterial({
+    color: 0xc2d0e2,
+    emissive: 0xff8c1a,
+    emissiveIntensity: 0.0,
+    metalness: 0.88,
+    roughness: 0.24,
+  });
   const blade = new THREE.Mesh(
-    new THREE.BoxGeometry(0.032, 1.38, 0.072),
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      emissive: 0xffa028,
-      emissiveIntensity: 0.85,
-      metalness: 0.92,
-      roughness: 0.15,
-    })
+    new THREE.BoxGeometry(0.026, 1.32, 0.062),
+    bladeMat
   );
-  blade.position.y = 0.88;
+  blade.position.y = 0.85;
   katanaGroup.add(blade);
 
   // Тонка енергетична дуга удару (з'являється ЛИШЕ в момент помаху катаною!)
@@ -248,5 +250,5 @@ export function buildAutoRiggedSkinnedMesh(sourceGeometry, material) {
     rThigh, rShin,
   };
 
-  return { skinned, bones, katanaGroup, slashTrail, trailMat };
+  return { skinned, bones, katanaGroup, bladeMat, slashTrail, trailMat };
 }
