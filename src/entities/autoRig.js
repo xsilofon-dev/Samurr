@@ -223,17 +223,20 @@ export function buildAutoRiggedSkinnedMesh(sourceGeometry, material) {
   blade.position.y = 0.88;
   katanaGroup.add(blade);
 
-  // Дуга світного шлейфу при ударі катаною
+  // Тонка енергетична дуга удару (з'являється ЛИШЕ в момент помаху катаною!)
   const trailMat = new THREE.MeshBasicMaterial({
-    color: 0xff9d2e,
+    color: 0xffa630,
     transparent: true,
     opacity: 0.0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
   });
-  const slashTrail = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.65, 22, 1, -1.2, 2.4), trailMat);
+  const slashTrail = new THREE.Mesh(new THREE.RingGeometry(1.02, 1.48, 24, 1, -1.0, 2.0), trailMat);
   slashTrail.rotation.x = Math.PI / 2;
-  slashTrail.position.set(0, 1.45, 0.25);
+  slashTrail.position.set(0, 1.42, 0.22);
   slashTrail.visible = false;
+  slashTrail.userData.isFx = true;
 
   rForearm.add(katanaGroup);
 

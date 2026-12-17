@@ -161,7 +161,7 @@ export function buildCathedralWorld(scene) {
   const sparkGeo = new THREE.BufferGeometry();
   sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
   const sparkMat = new THREE.PointsMaterial({ color: 0xffa028, size: 0.22, transparent: true, opacity: 0.95 });
-  scene.add(new THREE.Points(sparkGeo, sparkMat));
+  worldGroup.add(new THREE.Points(sparkGeo, sparkMat));
 
   function updateWorld(t, dt, playerPos, isSlashing) {
     heroTorch.position.set(playerPos.x + 0.8, 1.8, playerPos.z + 0.8);

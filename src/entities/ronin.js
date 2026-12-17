@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from '../../vendor/GLTFLoader.js';
-import { buildAutoRiggedSkinnedMesh } from './autoRig.js';
+import { buildAutoRiggedSkinnedMesh } from './autoRig.js?v=3';
 
 export function createRoninController(scene, onNotify) {
   const root = new THREE.Group();
@@ -252,9 +252,10 @@ export function createRoninController(scene, onNotify) {
           activeRig.slashTrail.rotation.set(0.1, Math.PI / 2, -0.8 + p * 1.6);
         }
 
-        activeRig.slashTrail.visible = true;
-        activeRig.trailMat.opacity = swing * 0.9;
-        activeRig.slashTrail.scale.setScalar(0.85 + swing * 0.35);
+        const showTrail = slashTimer > 0 && p > 0.1 && p < 0.9;
+        activeRig.slashTrail.visible = showTrail;
+        activeRig.trailMat.opacity = showTrail ? Math.pow(swing, 1.4) * 0.85 : 0;
+        activeRig.slashTrail.scale.setScalar(0.88 + swing * 0.26);
       } else {
         activeRig.slashTrail.visible = false;
         activeRig.trailMat.opacity = 0;
@@ -265,5 +266,16 @@ export function createRoninController(scene, onNotify) {
     return slashTimer > 0 || dashTimer > 0;
   }
 
-  return { root, loadCustomGLB, resetToRonin, triggerSlash, triggerDash, update };
+  function setFxVisible(v) {
+    if (activeRig && activeRig.slashTrail) {
+      if (!v) {
+        activeRig._trailWasVis = activeRig.slashTrail.visible;
+        activeRig.slashTrail.visible = false;
+      } else if (activeRig._trailWasVis) {
+        activeRig.slashTrail.visible = true;
+      }
+    }
+  }
+
+  return { root, loadCustomGLB, resetToRonin, triggerSlash, triggerDash, setFxVisible, update };
 }
