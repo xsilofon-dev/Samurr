@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from '../../vendor/GLTFLoader.js';
-import { buildAutoRiggedSkinnedMesh } from './autoRig.js?v=10';
-import { createRoninCape } from './capePhysics.js?v=10';
+import { buildAutoRiggedSkinnedMesh } from './autoRig.js?v=11';
+import { createRoninCape } from './capePhysics.js?v=11';
 
 function easeOutCubic(x) {
   return 1 - Math.pow(1 - x, 3);
@@ -244,14 +244,18 @@ export function createRoninController(scene, onNotify) {
     spawnDust(root.position.x, 0, root.position.z, 5, 1.2, true);
   }
 
-  // === Бойовий перекат / ривок самурая (ПКМ / E / Ctrl) ===
-  function triggerDash(camYaw, keys) {
+  // === Бойовий перекат / ривок самурая (ПКМ / E / Ctrl або сенсорна кнопка) ===
+  function triggerDash(camYaw, keys, touchMove) {
     if (rollCooldown > 0 || rollTimer > 0) return;
     let mx = 0, mz = 0;
     if (keys['KeyW'] || keys['ArrowUp']) mz -= 1;
     if (keys['KeyS'] || keys['ArrowDown']) mz += 1;
     if (keys['KeyA'] || keys['ArrowLeft']) mx -= 1;
     if (keys['KeyD'] || keys['ArrowRight']) mx += 1;
+    if (mx === 0 && mz === 0 && touchMove && (touchMove.x !== 0 || touchMove.z !== 0)) {
+      mx = touchMove.x;
+      mz = touchMove.z;
+    }
     const ang = (mx !== 0 || mz !== 0) ? (Math.atan2(mx, mz) + camYaw) : root.rotation.y;
     root.rotation.y = ang;
     rollDir.set(Math.sin(ang), 0, Math.cos(ang));
@@ -275,7 +279,7 @@ export function createRoninController(scene, onNotify) {
     }
   }
 
-  function update(t, dt, keys, camYaw) {
+  function update(t, dt, keys, camYaw, touchMove) {
     if (comboWindow > 0) comboWindow -= dt;
     if (rollCooldown > 0) rollCooldown -= dt;
     if (landImpact > 0) landImpact = Math.max(0, landImpact - dt * 4.5);
@@ -289,8 +293,17 @@ export function createRoninController(scene, onNotify) {
     if (keys['KeyA'] || keys['ArrowLeft']) mx -= 1;
     if (keys['KeyD'] || keys['ArrowRight']) mx += 1;
 
+    let analogMag = 1.0;
+    let touchSprint = false;
+    if (mx === 0 && mz === 0 && touchMove && (touchMove.x !== 0 || touchMove.z !== 0)) {
+      mx = touchMove.x;
+      mz = touchMove.z;
+      analogMag = Math.min(1.0, Math.hypot(mx, mz));
+      touchSprint = !!touchMove.sprint;
+    }
+
     const moving = mx !== 0 || mz !== 0;
-    const sprinting = moving && (keys['ShiftLeft'] || keys['ShiftRight']);
+    const sprinting = moving && (keys['ShiftLeft'] || keys['ShiftRight'] || touchSprint);
 
     // 1. Горизонтальна фізика з розгоном, гальмуванням і нахилом у поворотах
     let turnRate = 0;
@@ -306,7 +319,7 @@ export function createRoninController(scene, onNotify) {
       }
     } else if (moving) {
       const moveAngle = Math.atan2(mx, mz) + camYaw;
-      const maxSpd = (sprinting ? 8.2 : 5.0) * (slashTimer > 0 ? 0.35 : 1.0);
+      const maxSpd = (sprinting ? 8.2 : 5.0 * Math.max(0.45, analogMag)) * (slashTimer > 0 ? 0.35 : 1.0);
       const targetVx = Math.sin(moveAngle) * maxSpd;
       const targetVz = Math.cos(moveAngle) * maxSpd;
       const accel = grounded ? 28.0 : 9.0;

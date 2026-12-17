@@ -67,8 +67,8 @@
     }
     .btn.primary { border-color: var(--cyan); color: var(--cyan); }
 
-    .viewport { position: relative; flex: 1; width: 100%; overflow: hidden; background: #040507; }
-    #webgl-canvas { width: 100%; height: 100%; display: block; }
+    .viewport { position: relative; flex: 1; width: 100%; overflow: hidden; background: #040507; touch-action: none; }
+    #webgl-canvas { width: 100%; height: 100%; display: block; touch-action: none; }
 
     .lab-panel {
       position: absolute; top: 12px; right: 12px; width: 280px; max-height: calc(100% - 62px);
@@ -137,9 +137,122 @@
     }
     .toast.show { opacity: 1; }
 
+    /* === Стартове вікно вибору пристрою (ПК чи Планшет/Сенсор) === */
+    .device-modal {
+      position: fixed; inset: 0; z-index: 90;
+      background: rgba(5, 7, 11, 0.88); backdrop-filter: blur(10px);
+      display: flex; align-items: center; justify-content: center; padding: 18px;
+      transition: opacity 0.25s ease;
+    }
+    .device-modal.hidden { opacity: 0; pointer-events: none; }
+    .device-card-wrap {
+      width: 100%; max-width: 560px;
+      background: linear-gradient(180deg, rgba(16, 19, 28, 0.98), rgba(9, 11, 16, 0.98));
+      border: 1px solid var(--border); border-radius: 14px;
+      padding: 24px 22px; text-align: center;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85), 0 0 32px rgba(245, 158, 11, 0.12);
+    }
+    .dm-badge {
+      display: inline-block; font-size: 10px; letter-spacing: 1.4px; text-transform: uppercase;
+      padding: 3px 10px; border-radius: 99px; margin-bottom: 10px;
+      background: rgba(245, 158, 11, 0.15); border: 1px solid var(--amber); color: var(--amber-soft);
+    }
+    .dm-title { font-size: 22px; font-weight: 800; color: #fff; letter-spacing: 1.2px; margin-bottom: 6px; }
+    .dm-sub { font-size: 12px; color: var(--muted); margin-bottom: 18px; }
+    .dm-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .dm-opt {
+      background: rgba(24, 28, 40, 0.88); border: 1px solid rgba(255, 255, 255, 0.15);
+      border-radius: 10px; padding: 18px 14px; cursor: pointer; text-align: center;
+      color: var(--text); font-family: inherit; transition: all 0.16s;
+      display: flex; flex-direction: column; align-items: center; gap: 7px;
+    }
+    .dm-opt:hover, .dm-opt:active {
+      border-color: var(--amber); background: rgba(245, 158, 11, 0.18);
+      transform: translateY(-2px); box-shadow: 0 10px 24px rgba(245, 158, 11, 0.2);
+    }
+    .dm-ico { font-size: 34px; line-height: 1; }
+    .dm-name { font-size: 14px; font-weight: 800; color: #fff; }
+    .dm-desc { font-size: 11px; color: #cbd5e1; line-height: 1.4; }
+    .dm-rec {
+      display: none; font-size: 9px; padding: 2px 7px; border-radius: 99px;
+      background: rgba(94, 234, 212, 0.16); border: 1px solid var(--cyan); color: var(--cyan);
+      text-transform: uppercase; letter-spacing: 0.8px;
+    }
+
+    /* === Мультитач-контроли для планшета і телефону === */
+    .touch-hud {
+      position: absolute; inset: 0; z-index: 28; pointer-events: none;
+      display: none;
+    }
+    .touch-hud.show { display: block; }
+
+    .joy-zone {
+      position: absolute; left: 26px; bottom: 26px;
+      width: 136px; height: 136px; border-radius: 50%;
+      background: radial-gradient(circle, rgba(245, 158, 11, 0.08), rgba(12, 15, 22, 0.58));
+      border: 2px solid rgba(245, 158, 11, 0.42);
+      pointer-events: auto; touch-action: none;
+      box-shadow: 0 0 24px rgba(0, 0, 0, 0.55);
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .joy-zone.sprinting {
+      border-color: #fde68a;
+      box-shadow: 0 0 24px rgba(245, 158, 11, 0.5);
+    }
+    .joy-label {
+      position: absolute; bottom: -20px; left: 50%; transform: translateX(-50%);
+      font-size: 10px; color: rgba(253, 230, 138, 0.78); white-space: nowrap; pointer-events: none;
+    }
+    .joy-knob {
+      position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      width: 56px; height: 56px; border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #fde68a, #f59e0b 65%, #9a3412);
+      border: 2px solid rgba(255, 255, 255, 0.65);
+      box-shadow: 0 4px 16px rgba(245, 158, 11, 0.45);
+      pointer-events: none;
+    }
+
+    .touch-actions {
+      position: absolute; right: 24px; bottom: 24px;
+      width: 196px; height: 186px; pointer-events: none;
+    }
+    .tbtn {
+      position: absolute; border-radius: 50%; pointer-events: auto; touch-action: none;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+      background: rgba(14, 17, 26, 0.72); border: 2px solid rgba(245, 158, 11, 0.55);
+      color: var(--amber-soft); font-family: inherit; font-weight: 800; cursor: pointer;
+      backdrop-filter: blur(6px); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6);
+      transition: transform 0.08s, background 0.08s, box-shadow 0.08s;
+    }
+    .tbtn.pressed {
+      transform: scale(0.91);
+      background: rgba(245, 158, 11, 0.42);
+      box-shadow: 0 0 24px rgba(245, 158, 11, 0.7);
+      color: #fff;
+    }
+    .tbtn-slash {
+      right: 4px; bottom: 8px; width: 88px; height: 88px;
+      border-color: #f59e0b; background: rgba(245, 158, 11, 0.22);
+    }
+    .tbtn-slash .t-ico { font-size: 28px; line-height: 1; }
+    .tbtn-slash .t-lbl { font-size: 10px; letter-spacing: 0.6px; }
+
+    .tbtn-jump {
+      right: 16px; top: 4px; width: 68px; height: 68px;
+      border-color: rgba(94, 234, 212, 0.65); color: var(--cyan);
+    }
+    .tbtn-roll {
+      left: 10px; bottom: 24px; width: 72px; height: 72px;
+    }
+    .t-ico { font-size: 22px; line-height: 1; }
+    .t-lbl { font-size: 9px; letter-spacing: 0.4px; }
+
     @media (max-width: 680px) {
       .title span { display: none; }
       .lab-panel { width: 245px; }
+      .dm-grid { grid-template-columns: 1fr; }
+      .joy-zone { left: 16px; bottom: 18px; width: 122px; height: 122px; }
+      .touch-actions { right: 14px; bottom: 16px; width: 182px; height: 174px; }
     }
   </style>
 </head>
@@ -157,6 +270,7 @@
         <button class="btn" id="mode-raw">Чисте 3D</button>
         <button class="btn primary" id="btn-load-glb">📦 .GLB модель</button>
         <input type="file" id="glb-input" accept=".glb,.gltf" hidden>
+        <button class="btn" id="btn-input-mode" title="Перемкнути ПК / Планшет">🖥️ ПК</button>
         <button class="btn" id="btn-toggle-lab">⚙️ Налаштування</button>
       </div>
     </header>
@@ -242,9 +356,51 @@
       <div class="hint-bar">
         <b>WASD + Shift</b> — біг/спринт • <b>Пробіл</b> — стрибок • <b>ЛКМ / F</b> — 3-ударне комбо (+ удар у повітрі) • <b>ПКМ / E</b> — перекат • <b>Миша</b> — камера
       </div>
+
+      <!-- Сенсорний HUD для планшета та смартфона -->
+      <div class="touch-hud" id="touch-hud">
+        <div class="joy-zone" id="joy-zone">
+          <div class="joy-knob" id="joy-knob"></div>
+          <div class="joy-label">БІГ • КРАЙ = СПРИНТ</div>
+        </div>
+        <div class="touch-actions">
+          <button class="tbtn tbtn-jump" id="tbtn-jump" type="button">
+            <span class="t-ico">⬆️</span><span class="t-lbl">СТРИБОК</span>
+          </button>
+          <button class="tbtn tbtn-roll" id="tbtn-roll" type="button">
+            <span class="t-ico">💨</span><span class="t-lbl">ПЕРЕКАТ</span>
+          </button>
+          <button class="tbtn tbtn-slash" id="tbtn-slash" type="button">
+            <span class="t-ico">⚔️</span><span class="t-lbl">УДАР</span>
+          </button>
+        </div>
+      </div>
     </main>
   </div>
 
-  <script type="module" src="./src/main.js?v=10"></script>
+  <!-- Стартове вікно вибору керування: ПК чи Планшет -->
+  <div class="device-modal" id="device-modal">
+    <div class="device-card-wrap">
+      <div class="dm-badge">BETA v0.1 • SAMURR ENGINE</div>
+      <div class="dm-title">⚔️ ASCII RONIN</div>
+      <div class="dm-sub">Оберіть тип керування для вашого пристрою:</div>
+      <div class="dm-grid">
+        <button class="dm-opt" id="btn-choose-pc" type="button">
+          <span class="dm-ico">🖥️</span>
+          <span class="dm-name">ПК (Клавіатура + Миша)</span>
+          <span class="dm-rec" id="tag-rec-pc">Рекомендовано</span>
+          <span class="dm-desc">WASD + Shift • Пробіл — стрибок<br>ЛКМ — комбо • ПКМ / E — перекат</span>
+        </button>
+        <button class="dm-opt" id="btn-choose-touch" type="button">
+          <span class="dm-ico">📱</span>
+          <span class="dm-name">Планшет / Сенсор</span>
+          <span class="dm-rec" id="tag-rec-touch">Рекомендовано</span>
+          <span class="dm-desc">Віртуальний джойстик + кнопки бою<br>Камера пальцем • Зум двома пальцями</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js?v=11"></script>
 </body>
 </html>

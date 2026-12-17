@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { createAsciiPostPass } from './shaders/asciiShader.js?v=10';
-import { buildCathedralWorld } from './world/cathedralScene.js?v=10';
-import { createRoninController } from './entities/ronin.js?v=10';
+import { createAsciiPostPass } from './shaders/asciiShader.js?v=11';
+import { buildCathedralWorld } from './world/cathedralScene.js?v=11';
+import { createRoninController } from './entities/ronin.js?v=11';
+import { createTouchControls } from './touchControls.js?v=11';
 
 const viewport = document.getElementById('viewport');
 const canvas = document.getElementById('webgl-canvas');
@@ -66,34 +67,76 @@ function handleResize() {
 }
 window.addEventListener('resize', handleResize);
 
-// 3. Керування камерою, клавіатурою та UI лабораторії
+// 3. Керування камерою, клавіатурою, тачскріном та UI лабораторії
 const keys = {};
 let camYaw = 0.52, camPitch = 0.34, camDist = 5.4;
 let targetCamYaw = camYaw, targetCamPitch = camPitch, targetCamDist = camDist;
+
+const touchCtrl = createTouchControls({
+  canvas,
+  onSlash: () => ronin.triggerSlash(),
+  onJump: () => ronin.triggerJump(),
+  onDash: () => ronin.triggerDash(camYaw, keys, touchCtrl.moveInput),
+  onOrbitDelta: (dx, dy) => {
+    targetCamYaw -= dx * 0.0085;
+    targetCamPitch = Math.max(0.12, Math.min(1.15, targetCamPitch + dy * 0.007));
+  },
+  onZoomDelta: (delta) => {
+    targetCamDist = Math.max(3.2, Math.min(24.0, targetCamDist + delta));
+  },
+});
+
+const deviceModal = document.getElementById('device-modal');
+const btnInputMode = document.getElementById('btn-input-mode');
+const hintBar = document.querySelector('.hint-bar');
+const labPanel = document.getElementById('lab-panel');
+
+// Підсвічуємо рекомендований варіант залежно від наявності сенсора
+const likelyTouch = (navigator.maxTouchPoints > 0) || window.matchMedia('(pointer: coarse)').matches;
+document.getElementById(likelyTouch ? 'tag-rec-touch' : 'tag-rec-pc').style.display = 'inline-block';
+
+function applyInputMode(isTouch) {
+  touchCtrl.setEnabled(isTouch);
+  deviceModal.classList.add('hidden');
+  btnInputMode.textContent = isTouch ? '📱 Тач' : '🖥️ ПК';
+  hintBar.style.display = isTouch ? 'none' : 'block';
+  if (isTouch) {
+    labPanel.classList.add('collapsed');
+    showToast('📱 Режим планшета: лівий стік — біг/спринт, екран — камера, кнопки праворуч — бій!');
+  } else {
+    showToast('🖥️ Режим ПК: WASD + Shift, Пробіл — стрибок, ЛКМ/F — комбо, ПКМ/E — перекат');
+  }
+}
+
+document.getElementById('btn-choose-pc').addEventListener('click', () => applyInputMode(false));
+document.getElementById('btn-choose-touch').addEventListener('click', () => applyInputMode(true));
+btnInputMode.addEventListener('click', () => applyInputMode(!touchCtrl.isEnabled()));
 
 window.addEventListener('keydown', (e) => {
   keys[e.code] = true;
   if (e.code === 'Space') { e.preventDefault(); ronin.triggerJump(); }
   if (e.code === 'KeyF' || e.code === 'KeyJ') { ronin.triggerSlash(); }
-  if (e.code === 'KeyE' || e.code === 'ControlLeft') { ronin.triggerDash(camYaw, keys); }
+  if (e.code === 'KeyE' || e.code === 'ControlLeft') { ronin.triggerDash(camYaw, keys, touchCtrl.moveInput); }
 });
 window.addEventListener('keyup', (e) => { keys[e.code] = false; });
 
 let dragging = false, lastX = 0, lastY = 0, dragMoved = false;
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('pointerdown', (e) => {
-  if (e.button === 2) { ronin.triggerDash(camYaw, keys); return; }
+  if (e.pointerType === 'touch' || e.pointerType === 'pen') return; // обробляє touchControls
+  if (e.button === 2) { ronin.triggerDash(camYaw, keys, touchCtrl.moveInput); return; }
   dragging = true; dragMoved = false; lastX = e.clientX; lastY = e.clientY;
 });
 window.addEventListener('pointermove', (e) => {
-  if (!dragging) return;
+  if (!dragging || e.pointerType === 'touch' || e.pointerType === 'pen') return;
   const dx = e.clientX - lastX, dy = e.clientY - lastY;
   if (Math.hypot(dx, dy) > 4) dragMoved = true;
   lastX = e.clientX; lastY = e.clientY;
   targetCamYaw -= dx * 0.007;
   targetCamPitch = Math.max(0.12, Math.min(1.15, targetCamPitch + dy * 0.006));
 });
-window.addEventListener('pointerup', () => {
+window.addEventListener('pointerup', (e) => {
+  if (e.pointerType === 'touch' || e.pointerType === 'pen') return;
   if (dragging && !dragMoved) ronin.triggerSlash();
   dragging = false;
 });
@@ -234,7 +277,7 @@ function animate(ts) {
     fpsFrames = 0; fpsAccum = 0;
   }
 
-  const state = ronin.update(t, dt, keys, camYaw);
+  const state = ronin.update(t, dt, keys, camYaw, touchCtrl.moveInput);
   updateWorld(t, dt, ronin.root.position, state.isSlashing);
 
   camYaw += (targetCamYaw - camYaw) * Math.min(1, dt * 8);
