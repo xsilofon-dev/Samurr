@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { createAsciiPostPass } from './shaders/asciiShader.js?v=7';
-import { buildCathedralWorld } from './world/cathedralScene.js?v=7';
-import { createRoninController } from './entities/ronin.js?v=7';
+import { createAsciiPostPass } from './shaders/asciiShader.js?v=8';
+import { buildCathedralWorld } from './world/cathedralScene.js?v=8';
+import { createRoninController } from './entities/ronin.js?v=8';
 
 const viewport = document.getElementById('viewport');
 const canvas = document.getElementById('webgl-canvas');
@@ -196,16 +196,19 @@ function renderHeroNormalMask() {
   renderer.clear(true, true, false);
   renderer.autoClear = false;
 
-  // Записуємо глибину світу (щоб стіни/огорожа перекривали героя)
+  // Записуємо глибину світу (щоб стіни/огорожа перекривали героя і плащ)
   const heroVis = ronin.root.visible;
+  const capeVis = ronin.capeMesh.visible;
   ronin.root.visible = false;
+  ronin.capeMesh.visible = false;
   scene.overrideMaterial = depthOnlyMat;
   renderer.render(scene, camera);
 
-  // Рендеримо нормалі самого героя з alpha = 1 (без FX-шлейфу меча!)
+  // Рендеримо нормалі героя + плаща з alpha = 1 (без FX-шлейфу меча!)
   const worldVis = worldGroup.visible;
   worldGroup.visible = false;
   ronin.root.visible = heroVis;
+  ronin.capeMesh.visible = capeVis;
   ronin.setFxVisible(false);
   scene.overrideMaterial = heroNormalMat;
   renderer.render(scene, camera);

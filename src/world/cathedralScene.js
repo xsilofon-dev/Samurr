@@ -148,21 +148,6 @@ export function buildCathedralWorld(scene) {
   });
   worldGroup.add(tree);
 
-  // Вогняні іскри навколо героя
-  const SPARK_COUNT = 55;
-  const sparkPos = new Float32Array(SPARK_COUNT * 3);
-  const sparkData = Array.from({ length: SPARK_COUNT }, () => ({
-    x: (Math.random() - 0.5) * 4,
-    y: Math.random() * 2.5,
-    z: (Math.random() - 0.5) * 4,
-    vy: 0.4 + Math.random() * 0.9,
-    phase: Math.random() * Math.PI * 2,
-  }));
-  const sparkGeo = new THREE.BufferGeometry();
-  sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
-  const sparkMat = new THREE.PointsMaterial({ color: 0xffa028, size: 0.22, transparent: true, opacity: 0.95 });
-  worldGroup.add(new THREE.Points(sparkGeo, sparkMat));
-
   function updateWorld(t, dt, playerPos, isSlashing) {
     heroTorch.position.set(playerPos.x + 0.8, 1.8, playerPos.z + 0.8);
     heroTorch.intensity = 2.0 + Math.sin(t * 11) * 0.35 + (isSlashing ? 1.8 : 0);
@@ -170,21 +155,6 @@ export function buildCathedralWorld(scene) {
     churchLights.forEach((l, idx) => {
       l.intensity = 1.6 + Math.sin(t * 7 + idx * 1.9) * 0.28;
     });
-
-    const posArr = sparkGeo.attributes.position.array;
-    for (let i = 0; i < SPARK_COUNT; i++) {
-      const s = sparkData[i];
-      s.y += s.vy * dt * (isSlashing ? 2.4 : 1.0);
-      if (s.y > 3.2) {
-        s.y = 0.1;
-        s.x = (Math.random() - 0.5) * 3.4;
-        s.z = (Math.random() - 0.5) * 3.4;
-      }
-      posArr[i * 3] = playerPos.x + s.x + Math.sin(t * 2.5 + s.phase) * 0.35;
-      posArr[i * 3 + 1] = s.y;
-      posArr[i * 3 + 2] = playerPos.z + s.z + Math.cos(t * 2.2 + s.phase) * 0.35;
-    }
-    sparkGeo.attributes.position.needsUpdate = true;
   }
 
   return { worldGroup, rimLight, updateWorld };

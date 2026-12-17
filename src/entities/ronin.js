@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from '../../vendor/GLTFLoader.js';
-import { buildAutoRiggedSkinnedMesh } from './autoRig.js?v=7';
+import { buildAutoRiggedSkinnedMesh } from './autoRig.js?v=8';
+import { createRoninCape } from './capePhysics.js?v=8';
 
 function easeOutCubic(x) {
   return 1 - Math.pow(1 - x, 3);
@@ -28,6 +29,8 @@ export function createRoninController(scene, onNotify) {
   let activeRig = null; // { skinned, bones, katanaGroup, bladeMat, slashTrail, trailMat }
   let customGlb = null;
   let activeMixer = null;
+  const cape = createRoninCape(scene);
+  cape.mesh.visible = false;
 
   // === Фізика переміщення (інерція, стрибок, гравітація, перекат, випади) ===
   let vx = 0, vz = 0, vy = 0;
@@ -118,6 +121,7 @@ export function createRoninController(scene, onNotify) {
       root.remove(activeRig.slashTrail);
       activeRig = null;
     }
+    cape.mesh.visible = false;
     if (customGlb) {
       root.remove(customGlb);
       customGlb = null;
@@ -160,9 +164,11 @@ export function createRoninController(scene, onNotify) {
     activeRig = buildAutoRiggedSkinnedMesh(firstMesh.geometry, mat);
     root.add(activeRig.skinned);
     root.add(activeRig.slashTrail);
+    cape.mesh.visible = true;
+    cape.resetToBone(activeRig.bones.chest, root);
 
     onLoaded?.();
-    onNotify(`⚔️ ${label}: фізика руху, стрибок, перекат і 3-ударне комбо готові!`);
+    onNotify(`⚔️ ${label}: фізичний плащ (Verlet), стрибок, перекат і 3-ударне комбо готові!`);
   }
 
   function loadDefaultRonin() {
@@ -545,6 +551,9 @@ export function createRoninController(scene, onNotify) {
       dampBone(b.rThigh,    rtRx,  0,     0,     poseSpeed * 1.15, dt);
       dampBone(b.rShin,     rsRx,  0,     0,     poseSpeed * 1.15, dt);
       dampBone(b.rFoot,     rfRx,  0,     0,     poseSpeed * 1.2, dt);
+
+      // Verlet-симуляція плаща в світових координатах після оновлення всіх кісток!
+      cape.update(t, dt, b.chest, b.hips, root, Math.min(1.2, horizSpeed / 7.5));
     }
 
     if (activeMixer) activeMixer.update(dt);
@@ -555,5 +564,5 @@ export function createRoninController(scene, onNotify) {
     };
   }
 
-  return { root, loadCustomGLB, resetToRonin, triggerJump, triggerSlash, triggerDash, setFxVisible, update };
+  return { root, capeMesh: cape.mesh, loadCustomGLB, resetToRonin, triggerJump, triggerSlash, triggerDash, setFxVisible, update };
 }
